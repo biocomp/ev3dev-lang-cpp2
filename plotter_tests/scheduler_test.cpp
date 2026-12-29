@@ -12,7 +12,7 @@ struct Results : public std::string {
 };
 } // namespace
 
-TEST_CASE("Scheduling 3 operations") {
+TEST_CASE("Scheduling 3 operations", "[scheduler]") {
     Scheduler s;
 
     Results results;
@@ -30,7 +30,7 @@ TEST_CASE("Scheduling 3 operations") {
     REQUIRE(results == "");
 }
 
-TEST_CASE("Scheduling no operations") {
+TEST_CASE("Scheduling no operations", "[scheduler]") {
     Scheduler s;
     s.run();
 }
@@ -38,7 +38,7 @@ TEST_CASE("Scheduling no operations") {
 // Dependency on timing makes this test very flaky.
 // Good enough for this small project though.
 // Ideally, need to add mock clock and waiting to Scheduler.
-TEST_CASE("Scheduling with time") {
+TEST_CASE("Scheduling with time", "[scheduler][timing]") {
     Scheduler s;
 
     Results results;
@@ -49,7 +49,7 @@ TEST_CASE("Scheduling with time") {
     REQUIRE(results == "ba");
 }
 
-TEST_CASE("Scheduling with priority - smaller priority runs first") {
+TEST_CASE("Scheduling with priority - smaller priority runs first", "[scheduler]") {
     Scheduler s;
 
     Results results;
@@ -68,7 +68,7 @@ TEST_CASE("Scheduling with priority - smaller priority runs first") {
 // Dependency on timing makes this test very flaky.
 // Good enough for this small project though.
 // Ideally, need to add mock clock and waiting to Scheduler.
-TEST_CASE("Scheduling with time and priority, and from within callbacks") {
+TEST_CASE("Scheduling with time and priority, and from within callbacks", "[scheduler][timing]") {
     Scheduler s;
 
     Results results;
@@ -90,7 +90,7 @@ TEST_CASE("Scheduling with time and priority, and from within callbacks") {
     REQUIRE(results == "abcdefg");
 }
 
-TEST_CASE("Self-scheduling can make an infinite loop") {
+TEST_CASE("Self-scheduling can make an infinite loop", "[scheduler]") {
     Results results;
 
     Scheduler scheduler;

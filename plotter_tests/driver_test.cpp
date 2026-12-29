@@ -164,133 +164,97 @@ public:
     std::string sys_root_{"/some/sys/root"};
     std::optional<MockMotor> motors_[3];
 };
+
+struct MotorFixture {
+    static constexpr int tool_motor{0};
+    static constexpr int x_motor{1};
+    static constexpr int y_motor{2};
+    MockSystem sys{};
+
+    explicit MotorFixture(int position = 0) {
+        const std::initializer_list<std::pair<std::string, std::string>> attributes{
+            {"command", ""}, {"position", std::to_string(position)}, {"state", "stopped"}};
+        sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, attributes);
+        sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, attributes);
+        sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, attributes);
+    }
+};
+
+struct PositionedFixture : MotorFixture {
+    Scheduler scheduler{};
+    state machine{scheduler, sys};
+
+    PositionedFixture() : MotorFixture{42} {
+        machine.gcode_state_.relative_moves = false;
+        machine.gcode_state_.use_mm = true;
+        auto& limits{machine.homed_.emplace()};
+        limits.x_min = limits.y_min = raw_pos{0};
+        limits.x_max = limits.y_max = raw_pos{1000};
+    }
+};
+
+using Coordinate = std::optional<double>;
 } // namespace
 
-TEST_CASE("calculate_speeds() for relative moves") {
-    constexpr const int c_defaultSpeed{200};
-    Scheduler sch;
-    MockSystem sys;
-    state s{sch, sys};
-    s.gcode_state_.relative_moves = true;
-    s.gcode_state_.use_mm = true;
+TEST_CASE("calculate_speeds() for relative moves", "[driver][speed][relative]") {
+    Scheduler scheduler{};
+    MockSystem sys{};
+    state machine{scheduler, sys};
+    machine.gcode_state_.relative_moves = true;
+    machine.gcode_state_.use_mm = true;
 
-    struct TestData {
-        std::string description;
-        std::optional<double> x, y;
-        int expected_x_speed, expected_y_speed;
-    };
-
-    for (auto&& t : {
-             TestData{"No x or y coordinates - speeds are 0es", {}, {}, 0, 0},
-             TestData{"Only x", 123, {}, c_defaultSpeed, 0},
-             TestData{"Only -x", -123, {}, c_defaultSpeed, 0},
-             TestData{"Only y", {}, 123, 0, c_defaultSpeed},
-             TestData{"Only -y", {}, -123, 0, c_defaultSpeed},
-             TestData{"x == y", 42.0*s.gcode_state_.c_stepsToMm[0], 42.0*s.gcode_state_.c_stepsToMm[1], 141, 141}, // 141 is 141.421356237 cast to int.
-             TestData{"x == -y", 42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             TestData{"-x == -y", -42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             TestData{"x == y/6", 42.0*s.gcode_state_.c_stepsToMm[0], -7.0*s.gcode_state_.c_stepsToMm[1], 33, 5},
-         }) {
-        SECTION(t.description) {
-            const auto speeds{pos::calc_speeds(s, t.x, t.y)};
-            REQUIRE(speeds.x == t.expected_x_speed);
-            REQUIRE(speeds.y == t.expected_y_speed);
-        }
-    }
-}
-TEST_CASE("calculate_speeds() for absolute moves") {
-    constexpr const int c_defaultSpeed{200};
-    Scheduler sch;
-
-    constexpr auto tool_motor{0};
-    constexpr auto x_motor{1};
-    constexpr auto y_motor{2};
-
-    MockSystem sys;
-    sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
-    sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
-    sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
-
-    state s{sch, sys};
-    s.gcode_state_.relative_moves = false;
-    s.gcode_state_.use_mm = true;
-    s.homed_.emplace();
-
-    s.homed_->x_min = raw_pos{0};
-    s.homed_->x_max = raw_pos{1000};
-
-    s.homed_->y_min = raw_pos{0};
-    s.homed_->y_max = raw_pos{1000};
-
-    SECTION("Identical motor paths in different systems have independent streams") {
-        MockSystem other;
-        other.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "73"}});
-        ev3dev::large_motor motor{ev3dev::OUTPUT_B, other};
-        REQUIRE(s.x_motor.position() == 42);
-        REQUIRE(motor.position() == 73);
-        s.x_motor.reset();
-        motor.stop();
-        REQUIRE(sys.get_motor(x_motor).get("command") == "reset");
-        REQUIRE(other.get_motor(x_motor).get("command") == "stop");
-    }
-
-    struct TestData {
-        std::string description;
-        std::optional<double> x, y;
-        int expected_x_speed, expected_y_speed;
-    };
-
-    for (auto&& t : {
-             TestData{"No x or y coordinates - speeds are 0es", {}, {}, 0, 0},
-             TestData{"Only x (< current pos)", 10, {}, c_defaultSpeed, 0},
-             //TestData{"Only x (= current pos)", 42, {}, c_defaultSpeed, 0},
-             //TestData{"Only x (> current pos)", 123, {}, c_defaultSpeed, 0},
-             //TestData{"Only y (< current pos)", {}, 1, 0, c_defaultSpeed },
-             //TestData{"Only y (= current pos)", {}, 42, 0, c_defaultSpeed },
-             //TestData{"Only y (> current pos)", {}, 123, 0, c_defaultSpeed },
-             //TestData{"Only -x", -123, {}, c_defaultSpeed, 0},
-             //TestData{"Only y", {}, 123, 0, c_defaultSpeed},
-             //TestData{"Only -y", {}, -123, 0, c_defaultSpeed},
-             //TestData{"x == y", 42.0*s.gcode_state_.c_stepsToMm[0], 42.0*s.gcode_state_.c_stepsToMm[1], 141, 141}, // 141 is 141.421356237 cast to int.
-             //TestData{"x == -y", 42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             //TestData{"-x == -y", -42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             //TestData{"x == y/6", 42.0*s.gcode_state_.c_stepsToMm[0], -7.0*s.gcode_state_.c_stepsToMm[1], 33, 5},
-         }) {
-        SECTION(t.description) {
-            const auto speeds{pos::calc_speeds(s, t.x, t.y)};
-            REQUIRE(speeds.x == t.expected_x_speed);
-            REQUIRE(speeds.y == t.expected_y_speed);
-        }
-    }
+    const auto [x, y, expectedX, expectedY]{GENERATE(
+        table<Coordinate, Coordinate, int, int>({
+            {std::nullopt, std::nullopt, 0, 0},
+            {123, std::nullopt, 200, 0},
+            {-123, std::nullopt, 200, 0},
+            {std::nullopt, 123, 0, 200},
+            {std::nullopt, -123, 0, 200},
+            {42 * GCodeState::c_stepsToMm[0], 42 * GCodeState::c_stepsToMm[1], 141, 141},
+            {42 * GCodeState::c_stepsToMm[0], -42 * GCodeState::c_stepsToMm[1], 141, 141},
+            {-42 * GCodeState::c_stepsToMm[0], -42 * GCodeState::c_stepsToMm[1], 141, 141},
+            {42 * GCodeState::c_stepsToMm[0], -7 * GCodeState::c_stepsToMm[1], 33, 5}
+        }))};
+    CAPTURE(x, y);
+    const auto speeds{pos::calc_speeds(machine, x, y)};
+    CHECK(speeds.x == expectedX);
+    CHECK(speeds.y == expectedY);
 }
 
-TEST_CASE("home() will run all motors till they stall and report stalled values") {
-    //int step = 0;
-    constexpr auto tool_motor{0};
-    constexpr auto x_motor{1};
-    constexpr auto y_motor{2};
+TEST_CASE_METHOD(PositionedFixture, "calculate_speeds() for absolute moves", "[driver][speed][absolute]") {
+    const auto [x, y, expectedX, expectedY]{GENERATE(
+        table<Coordinate, Coordinate, int, int>({
+            {std::nullopt, std::nullopt, 0, 0},
+            {10, std::nullopt, 200, 0},
+            {1, std::nullopt, 200, 0},
+            {std::nullopt, 1, 0, 200},
+            {std::nullopt, 10, 0, 200}
+        }))};
+    CAPTURE(x, y);
+    const auto speeds{pos::calc_speeds(machine, x, y)};
+    CHECK(speeds.x == expectedX);
+    CHECK(speeds.y == expectedY);
+}
 
-    MockSystem sys;
-    sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
-    sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
-    sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
+TEST_CASE_METHOD(MotorFixture, "Identical motor paths in different systems have independent streams", "[driver][streams]") {
+    MotorFixture other{73};
+    ev3dev::large_motor first{ev3dev::OUTPUT_B, sys};
+    ev3dev::large_motor second{ev3dev::OUTPUT_B, other.sys};
+    sys.get_motor(x_motor).set("position", "42");
+    CHECK(first.position() == 42);
+    CHECK(second.position() == 73);
+    first.reset();
+    second.stop();
+    CHECK(sys.get_motor(x_motor).get("command") == "reset");
+    CHECK(other.sys.get_motor(x_motor).get("command") == "stop");
+}
 
+TEST_CASE_METHOD(MotorFixture, "home() will run all motors till they stall and report stalled values", "[driver][homing]") {
     state* statePtr{nullptr};
 
     int step{0};
-    //std::array doneHoming{false, false, false};
-    //void* internalWidget{nullptr};
-    //bool dialogClosed{false};
-
     auto mock{[&] {
-        const auto stopMotors{[&](int exceptThisOne){
-            for (auto i = 0; i != 3; ++i) {
-                if (i != exceptThisOne) {
-                    sys.get_motor(i).set("state", "stopped");
-                }
-            }
-        }};
-
+        CAPTURE(step);
         switch (step) {
         case 0:
             REQUIRE(sys.get_motor(tool_motor).get("command") == "resetrun-direct");
@@ -365,16 +329,18 @@ TEST_CASE("home() will run all motors till they stall and report stalled values"
 
     homing_results results;
     commands::home(s, scheduler, widget, [&](auto&& r) {
+        REQUIRE(r.index() == 0);
         done = true;
         results = std::get<0>(r);
     });
 
     scheduler.run();
 
-    REQUIRE(results.x_min.get() == 30);
-    REQUIRE(results.x_max.get() == -30);
-    REQUIRE(results.y_min.get() == -650);
-    REQUIRE(results.y_max.get() == 970);
-    REQUIRE(results.tool_up_pos.get() == -10);
-    REQUIRE(results.tool_down_pos.get() == 25);
+    REQUIRE(done);
+    CHECK(results.x_min.get() == 30);
+    CHECK(results.x_max.get() == -30);
+    CHECK(results.y_min.get() == -650);
+    CHECK(results.y_max.get() == 970);
+    CHECK(results.tool_up_pos.get() == -10);
+    CHECK(results.tool_down_pos.get() == 25);
 }

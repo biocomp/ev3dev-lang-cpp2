@@ -171,7 +171,7 @@ namespace
     };
 }
 
-TEST_CASE( "Device" ) {
+TEST_CASE( "Device", "[api]") {
     MockSystem sys;
     sys.populate_arena({"medium_motor:0@ev3-ports:outA", "infrared_sensor:0@ev3-ports:in1   "});
 
@@ -211,7 +211,7 @@ TEST_CASE( "Device" ) {
     }
 }
 
-TEST_CASE("Medium Motor") {
+TEST_CASE("Medium Motor", "[api]") {
     MockSystem sys;
     sys.populate_arena({"medium_motor:0@ev3-ports:outA"});
     ev3::medium_motor m{ev3::OUTPUT_AUTO, sys};
@@ -250,7 +250,7 @@ TEST_CASE("Medium Motor") {
     }
 }
 
-TEST_CASE("Infrared Sensor") {
+TEST_CASE("Infrared Sensor", "[api]") {
     MockSystem sys;
     sys.populate_arena({"infrared_sensor:0@ev3-ports:in1"});
     ev3::infrared_sensor s{ev3::INPUT_AUTO, sys};

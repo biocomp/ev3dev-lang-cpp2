@@ -74,7 +74,7 @@ namespace {
     }
 }
 
-TEST_CASE("Test transpose itself") {
+TEST_CASE("Test transpose itself", "[display]") {
     REQUIRE(mirror_transpose(5, R"(
 12345
 abcde
@@ -98,7 +98,7 @@ abcde
 // )");
 }
 
-TEST_CASE("Test get_pixel by itself") {
+TEST_CASE("Test get_pixel by itself", "[display]") {
     SECTION("All kinds of non-empty pixels")
     {
         constexpr unsigned char c[] { 0, 1, 3, 0xfe,   0xff, 0xff, 0xff, 0xfe,   0, 0, 0, 0};
@@ -151,7 +151,7 @@ TEST_CASE("Test get_pixel by itself") {
     }
 }
 
-TEST_CASE("display properly puts pixels into buffer") {
+TEST_CASE("display properly puts pixels into buffer", "[display]") {
     constexpr std::uint32_t displayWidth = 4;
     constexpr std::uint32_t displayHeight = 2;
 
@@ -181,7 +181,7 @@ TEST_CASE("display properly puts pixels into buffer") {
 }
 
 
-TEST_CASE_METHOD(TenBySixDisplay, "set() method tests") {
+TEST_CASE_METHOD(TenBySixDisplay, "set() method tests", "[display]") {
     constexpr rect rectOutsideTheScreen{{-1, -1},{displayWidth + 1, displayHeight + 1}};
     constexpr char emptyScreen[] = R"(
 ..........
@@ -241,7 +241,7 @@ const char* c_emptySmall = R"(
 
 using SmallDisplay = MockDispay<3, 3>;
 
-TEST_CASE("Rectangle tests") {
+TEST_CASE("Rectangle tests", "[display]") {
     TenBySixDisplay d{};
 
     SECTION("Around the border") {
@@ -328,7 +328,7 @@ TEST_CASE("Rectangle tests") {
     }
 }
 
-TEST_CASE("Fill") {
+TEST_CASE("Fill", "[display]") {
     TenBySixDisplay d{};
     MockDispay<3, 3> smallDisplay{};
 
@@ -419,7 +419,7 @@ TEST_CASE("Fill") {
     }
 }
 
-TEST_CASE("Lines") {
+TEST_CASE("Lines", "[display]") {
     TenBySixDisplay d{};
 
     SECTION("Horisontal line") {
@@ -498,7 +498,7 @@ TEST_CASE("Lines") {
 }
 
 
-TEST_CASE_METHOD((MockDispay<270, 14>), "Text (all capitals)") {
+TEST_CASE_METHOD((MockDispay<270, 14>), "Text (all capitals)", "[display]") {
     print_text(d, {2, 12}, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", true);
     d.set({0, 12}, true);
 
@@ -520,7 +520,7 @@ TEST_CASE_METHOD((MockDispay<270, 14>), "Text (all capitals)") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<4, 14>), "Just l") {
+TEST_CASE_METHOD((MockDispay<4, 14>), "Just l", "[display]") {
     print_text(d, {2, 12}, "l", true);
     d.set({0, 12}, true);
 
@@ -542,7 +542,7 @@ TEST_CASE_METHOD((MockDispay<4, 14>), "Just l") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<200, 20>), "Text (all small ones)") {
+TEST_CASE_METHOD((MockDispay<200, 20>), "Text (all small ones)", "[display]") {
     print_text(d, {2, 12}, "abcdefghijklmnopqrstuvwxyz", true);
     d.set({0, 12}, true);
 
@@ -570,7 +570,7 @@ TEST_CASE_METHOD((MockDispay<200, 20>), "Text (all small ones)") {
 )"));
 }
 
-TEST_CASE_METHOD((MockDispay<10, 10>), "Text - cropped by display itself") {
+TEST_CASE_METHOD((MockDispay<10, 10>), "Text - cropped by display itself", "[display]") {
 
     SECTION("Offset with x < 0") {
         print_text(d, {-2, 8}, "a", true);
@@ -641,7 +641,7 @@ TEST_CASE_METHOD((MockDispay<10, 10>), "Text - cropped by display itself") {
     }
 }
 
-TEST_CASE_METHOD((MockDispay<50, 17>), "Text - non characters") {
+TEST_CASE_METHOD((MockDispay<50, 17>), "Text - non characters", "[display]") {
     print_text(d, {2, 13}, "[`Aa]\\", true);
     d.set({0, 13}, true);
 
@@ -666,7 +666,7 @@ TEST_CASE_METHOD((MockDispay<50, 17>), "Text - non characters") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<100, 17>), "Digits") {
+TEST_CASE_METHOD((MockDispay<100, 17>), "Digits", "[display]") {
     print_text(d, {2, 13}, "0123456789", true);
     d.set({0, 13}, true);
 
@@ -691,7 +691,7 @@ TEST_CASE_METHOD((MockDispay<100, 17>), "Digits") {
 )"));
 }
 
-TEST_CASE_METHOD((MockDispay<85, 17>), "Symbols before digits") {
+TEST_CASE_METHOD((MockDispay<85, 17>), "Symbols before digits", "[display]") {
     print_text(d, {2, 13}, "! !\"#$%&'-./", true);
     d.set({0, 13}, true);
 
@@ -717,7 +717,7 @@ TEST_CASE_METHOD((MockDispay<85, 17>), "Symbols before digits") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<60, 17>), "Symbols after digits") {
+TEST_CASE_METHOD((MockDispay<60, 17>), "Symbols after digits", "[display]") {
     print_text(d, {2, 13}, ":;<=>?@", true);
     d.set({0, 13}, true);
 
@@ -743,7 +743,7 @@ TEST_CASE_METHOD((MockDispay<60, 17>), "Symbols after digits") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<50, 17>), "Unknown symbols replaced with questionmarks") {
+TEST_CASE_METHOD((MockDispay<50, 17>), "Unknown symbols replaced with questionmarks", "[display]") {
     std::string text;
     text.push_back('\x00');
     text.push_back('\x01');
@@ -775,7 +775,7 @@ TEST_CASE_METHOD((MockDispay<50, 17>), "Unknown symbols replaced with questionma
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<30, 17>), "Symbols after chars") {
+TEST_CASE_METHOD((MockDispay<30, 17>), "Symbols after chars", "[display]") {
     print_text(d, {2, 13}, "{|}~", true);
     d.set({0, 13}, true);
 
@@ -801,7 +801,7 @@ TEST_CASE_METHOD((MockDispay<30, 17>), "Symbols after chars") {
 )");
 }
 
-TEST_CASE_METHOD((MockDispay<29, 16>), "Chars can be cropped to any size") {
+TEST_CASE_METHOD((MockDispay<29, 16>), "Chars can be cropped to any size", "[display]") {
     print_text(d, point{2, 13}, rect{{3, 3}, {24, 13}}, "{|}~", true);
 
     //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
