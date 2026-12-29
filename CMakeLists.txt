@@ -14,7 +14,9 @@ FetchContent_Declare(
   GIT_TAG        v2.13.9 # or a later release
 )
 
+set(CATCH_BUILD_STATIC_LIBRARY ON CACHE BOOL "Build Catch2 test main" FORCE)
 FetchContent_MakeAvailable(Catch2)
+include("${catch2_SOURCE_DIR}/contrib/Catch.cmake")
 
 add_library(project_options INTERFACE)
 

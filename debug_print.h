@@ -8,14 +8,14 @@
 
 
 namespace ev3dev::debug {
-    template <typename T> void Print(const T& val) { std::cout << val; }
+    template <typename T> void Print(const T& val) { std::clog << val; }
 
     template <typename T> void Print(const std::set<T>& set) {
-        std::cout << "{";
+        std::clog << "{";
         for (auto&& v : set) {
-            std::cout << v << " ";
+            std::clog << v << " ";
         }
-        std::cout << "}";
+        std::clog << "}";
     }
 
     template <typename... TArgs> void DebugPrint(const TArgs&... args) { (Print(args), ...); }
