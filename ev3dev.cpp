@@ -118,40 +118,6 @@ class lru_cache {
         std::list<item> _items;
 };
 
-// A global cache of files.
-file_istream& ifstream_cache(const std::string &path, const ISystem& sys) {
-    static lru_cache<std::string, std::unique_ptr<file_istream>> cache(FSTREAM_CACHE_SIZE);
-    static std::mutex mx;
-
-    std::lock_guard<std::mutex> lock(mx);
-    auto& stream = *cache.get(path, [&sys](const auto &path) { return sys.OpenForRead(path); });
-    return stream;
-}
-
-file_ostream& ofstream_cache(const std::string &path, const ISystem& sys) {
-    static lru_cache<std::string, std::unique_ptr<file_ostream>> cache(FSTREAM_CACHE_SIZE);
-    static std::mutex mx;
-
-    std::lock_guard<std::mutex> lock(mx);
-
-    auto& stream = *cache.get(path, [&sys](const auto &path) { return sys.OpenForWrite(path); });
-    return stream;
-}
-
-//-----------------------------------------------------------------------------
-file_ostream &ofstream_open(const std::string &path, const ISystem& sys) {
-    auto &file = ofstream_cache(path, sys);
-    file.prepare(path);
-    return file;
-}
-
-file_istream &ifstream_open(const std::string &path, const ISystem& sys) {
-    auto &file = ifstream_cache(path, sys);
-    // Clear the flags bits in case something happened (like reaching EOF).
-    file.prepare(path);
-    return file;
-}
-
 struct file_ofstream : public file_ostream {
     file_ofstream(const std::string&) : _stream{} {}
 
@@ -203,21 +169,27 @@ struct file_ifstream : public file_istream {
 // RealSystem
 //-----------------------------------------------------------------------------
 
-RealSystem::RealSystem() : _sys_root{"/sys/class"} {}
+// A path identifies a file only within the system that opened it.
+struct RealSystem::StreamCache {
+    lru_cache<std::string, std::unique_ptr<file_istream>> inputs{FSTREAM_CACHE_SIZE};
+    lru_cache<std::string, std::unique_ptr<file_ostream>> outputs{FSTREAM_CACHE_SIZE};
+    std::mutex mutex;
+};
 
-std::unique_ptr<file_ostream> RealSystem::OpenForWrite(const std::string &path) const {
-    auto file = std::make_unique<file_ofstream>(path);
-    // if (file->_stream.is_open()) {
-    //     // Don't buffer writes to avoid latency. Also saves a bit of memory.
-    //     file->_stream.rdbuf()->pubsetbuf(NULL, 0);
-    //     file->_stream.open(path);
-    // }
+RealSystem::RealSystem() : streams_{std::make_unique<StreamCache>()}, _sys_root{"/sys/class"} {}
+RealSystem::~RealSystem() = default;
+
+file_istream& RealSystem::OpenForRead(const std::string& path) const {
+    std::lock_guard<std::mutex> lock(streams_->mutex);
+    auto& file = *streams_->inputs.get(path, [](const auto& key) { return std::make_unique<file_ifstream>(key); });
+    file.prepare(path);
     return file;
 }
 
-std::unique_ptr<file_istream> RealSystem::OpenForRead(const std::string &path) const {
-    auto file = std::make_unique<file_ifstream>(path);
-    //file->_stream.open(path);
+file_ostream& RealSystem::OpenForWrite(const std::string& path) const {
+    std::lock_guard<std::mutex> lock(streams_->mutex);
+    auto& file = *streams_->outputs.get(path, [](const auto& key) { return std::make_unique<file_ofstream>(key); });
+    file.prepare(path);
     return file;
 }
 
@@ -333,7 +305,7 @@ int device::get_attr_int(const std::string &name) const {
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
     for(int attempt = 0; attempt < 2; ++attempt) {
-        auto &is = ifstream_open(_path + name, *_system);
+        auto &is = _system->OpenForRead(_path + name);
         if (is.is_open()) {
             int result = 0;
             try {
@@ -361,7 +333,7 @@ void device::set_attr_int(const std::string &name, int value) {
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
     for(int attempt = 0; attempt < 2; ++attempt) {
-        auto &os = ofstream_open(_path + name, *_system);
+        auto &os = _system->OpenForWrite(_path + name);
         if (os.is_open()) {
             if (os.get() << value) return;
 
@@ -386,7 +358,7 @@ std::string device::get_attr_string(const std::string &name) const {
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &is = ifstream_open(_path + name, *_system);
+    auto &is = _system->OpenForRead(_path + name);
     if (is.is_open()) {
         string result;
         is.get() >> result;
@@ -403,7 +375,7 @@ void device::set_attr_string(const std::string &name, const std::string &value) 
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &os = ofstream_open(_path + name, *_system);
+    auto &os = _system->OpenForWrite(_path + name);
     if (os.is_open()) {
         if (!(os.get() << value)) throw system_error(std::error_code(errno, std::system_category()));
         return;
@@ -419,7 +391,7 @@ std::string device::get_attr_line(const std::string &name) const {
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &is = ifstream_open(_path + name, *_system);
+    auto &is = _system->OpenForRead(_path + name);
     if (is.is_open()) {
         string result;
         getline(is.get(), result);
@@ -603,7 +575,7 @@ const std::vector<char>& sensor::bin_data() const {
     }
 
     const string fname = _path + "bin_data";
-    auto &is = ifstream_open(fname, *_system);
+    auto &is = _system->OpenForRead(fname);
     if (is.is_open()) {
         is.get().read(_bin_data.data(), _bin_data.size());
         return _bin_data;

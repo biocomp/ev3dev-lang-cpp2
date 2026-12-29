@@ -50,12 +50,12 @@ namespace
             std::istringstream _stream;
         };
 
-        std::unique_ptr<ev3::file_ostream> OpenForWrite(const std::string &path) const override {
-            return make_stream<MockOstream>(path);
+        ev3::file_ostream& OpenForWrite(const std::string &path) const override {
+            return open_stream(outputs_, path);
         }
 
-        std::unique_ptr<ev3::file_istream> OpenForRead(const std::string &path) const override {
-            return make_stream<MockIstream>(path);
+        ev3::file_istream& OpenForRead(const std::string &path) const override {
+            return open_stream(inputs_, path);
         }
 
         void System(const char *command) const override {
@@ -92,16 +92,17 @@ namespace
         }
 
     private:
-        template <typename TStream>
-        std::unique_ptr<TStream> make_stream(const std::string& path) const {
-            auto found = files.find(path);
-            if (found != files.end()) {
-                return std::make_unique<TStream>(path, found->second);
-            } else {
-                return std::make_unique<TStream>(path);
-            }
-        }
+        mutable std::unordered_map<std::string, MockIstream> inputs_;
+        mutable std::unordered_map<std::string, MockOstream> outputs_;
 
+        template <typename TStream>
+        TStream& open_stream(std::unordered_map<std::string, TStream>& streams, const std::string& path) const {
+            auto found = files.find(path);
+            auto it = found == files.end() ? streams.try_emplace(path, path).first
+                                           : streams.try_emplace(path, path, found->second).first;
+            it->second.prepare(path);
+            return it->second;
+        }
         void add_device(const ev3::string_ref& dev_type, const ev3::string_ref& index, const ev3::string_ref& address) {
             const auto path{_mock_device_path.find(dev_type)};
             assert (path != _mock_device_path.end());

@@ -95,22 +95,20 @@ public:
         std::istream& stream_{defaultStream_};
     };
 
-    std::unique_ptr<ev3dev::file_ostream> OpenForWrite(const std::string& path) const override {
+    ev3dev::file_ostream& OpenForWrite(const std::string& path) const override {
         auto found = files_.find(path);
-        if (found != files_.end()) {
-            return std::make_unique<MockOstream>(found->second.write);
-        } else {
-            return std::make_unique<MockOstream>();
-        }
+        auto it = found == files_.end() ? outputs_.try_emplace(path).first
+                                        : outputs_.try_emplace(path, found->second.write).first;
+        it->second.prepare(path);
+        return it->second;
     }
 
-    std::unique_ptr<ev3dev::file_istream> OpenForRead(const std::string& path) const override {
+    ev3dev::file_istream& OpenForRead(const std::string& path) const override {
         auto found = files_.find(path);
-        if (found != files_.end()) {
-            return std::make_unique<MockIstream>(found->second.read);
-        } else {
-            return std::make_unique<MockIstream>();
-        }
+        auto it = found == files_.end() ? inputs_.try_emplace(path).first
+                                        : inputs_.try_emplace(path, found->second.read).first;
+        it->second.prepare(path);
+        return it->second;
     }
 
     void System(const char*) const override {
@@ -160,6 +158,8 @@ public:
 
   private:
     mutable std::unordered_map<std::string, FileData> files_;
+    mutable std::unordered_map<std::string, MockIstream> inputs_;
+    mutable std::unordered_map<std::string, MockOstream> outputs_;
     std::unordered_map<std::string, std::vector<std::string>> dirs_;
     std::string sys_root_{"/some/sys/root"};
     std::optional<MockMotor> motors_[3];
@@ -221,6 +221,18 @@ TEST_CASE("calculate_speeds() for absolute moves") {
 
     s.homed_->y_min = raw_pos{0};
     s.homed_->y_max = raw_pos{1000};
+
+    SECTION("Identical motor paths in different systems have independent streams") {
+        MockSystem other;
+        other.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "73"}});
+        ev3dev::large_motor motor{ev3dev::OUTPUT_B, other};
+        REQUIRE(s.x_motor.position() == 42);
+        REQUIRE(motor.position() == 73);
+        s.x_motor.reset();
+        motor.stop();
+        REQUIRE(sys.get_motor(x_motor).get("command") == "reset");
+        REQUIRE(other.get_motor(x_motor).get("command") == "stop");
+    }
 
     struct TestData {
         std::string description;

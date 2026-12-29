@@ -134,8 +134,9 @@ public:
 class ISystem
 {
 public:
-    virtual std::unique_ptr<file_ostream> OpenForWrite(const std::string &path) const = 0;
-    virtual std::unique_ptr<file_istream> OpenForRead(const std::string &path) const = 0;
+    // Streams belong to the system. Use immediately, before opening another file.
+    virtual file_ostream& OpenForWrite(const std::string &path) const = 0;
+    virtual file_istream& OpenForRead(const std::string &path) const = 0;
     virtual void System(const char *command) const = 0;
 
     virtual void ListFiles(zstring_ref dir, const std::function<bool(zstring_ref)>& fileFound) const = 0;
@@ -149,14 +150,17 @@ class RealSystem : public ISystem
 {
 public:
     RealSystem();
+    ~RealSystem() override;
 
-    std::unique_ptr<file_ostream> OpenForWrite(const std::string &path) const override;
-    std::unique_ptr<file_istream> OpenForRead(const std::string &path) const override;
+    file_ostream& OpenForWrite(const std::string &path) const override;
+    file_istream& OpenForRead(const std::string &path) const override;
     void System(const char *command) const override;
     void ListFiles(zstring_ref dir, const std::function<bool(zstring_ref)>& fileFound) const override;
     const std::string &get_sys_root() const override;
 
 private:
+    struct StreamCache;
+    std::unique_ptr<StreamCache> streams_;
     std::string _sys_root;
 };
 
