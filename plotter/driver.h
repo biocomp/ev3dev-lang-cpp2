@@ -42,8 +42,12 @@ namespace ev3plotter {
 
     class Scheduler;
 
+    /// @brief State of the whole system - controllers, motors, sensors
     struct state {
         state(Scheduler& scheduler, ev3dev::ISystem& sys = ev3dev::default_system) : scheduler_{scheduler}, tool_motor{ev3dev::OUTPUT_A, sys},x_motor{ev3dev::OUTPUT_B, sys}, y_motor{ev3dev::OUTPUT_C, sys} {}
+
+        state(const state&) = delete;
+        state& operator=(const state&) = delete;
 
         std::unique_ptr<IWidget::widget_state> widget_;
         bool changed_{false};

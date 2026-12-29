@@ -8,6 +8,7 @@
 #include <thread>
 #include <variant>
 #include <string>
+#include <optional>
 
 using namespace std::string_literals;
 using namespace ev3plotter;
@@ -440,19 +441,28 @@ normalized_pos pos::z_travel(const homing_results& h) noexcept {
     return normalized_pos{std::abs((h.tool_down_pos - h.tool_up_pos).get())};
 }
 
+namespace {
+    template <typename T, typename TOp>
+    auto map(const std::optional<T>& value, TOp&& op) -> std::optional<decltype(op(std::declval<T>()))> {
+        return value ? std::make_optional(op(*value)) : std::nullopt;
+    }
+}
 
 pos::Speeds pos::calc_speeds(const state& state, std::optional<double> x_val, std::optional<double> y_val) {
     const auto& scale{state.gcode_state_.use_mm ? state.gcode_state_.c_stepsToMm : state.gcode_state_.c_stepsToInches };
-    const auto scaled_x{x_val.value_or(0) / scale[0]};
-    const auto scaled_y{y_val.value_or(0) / scale[1]};
+    const auto scaled_x{map(x_val, [&](auto v) { return v / scale[0]; })};
+    const auto scaled_y{map(y_val, [&](auto v) { return v / scale[1]; })};
 
     constexpr double defaultSpeed{200};
 
     const auto [x_move, y_move]{[&]() {
-        if (! state.gcode_state_.relative_moves) {
-            return std::make_pair(scaled_x - pos::read_x(state).get(), scaled_y - pos::read_y(state).get());
+        if (!state.gcode_state_.relative_moves) {
+            return std::make_pair(
+                map(scaled_x, [&](auto x) { return x - pos::read_x(state).get(); }).value_or(0.0),
+                map(scaled_y, [&](auto y) { return y - pos::read_y(state).get(); }).value_or(0.0)
+            );
         } else {
-            return std::make_pair(scaled_x, scaled_y);
+            return std::make_pair(scaled_x.value_or(0.0), scaled_y.value_or(0.0));
         }
     }()};
 

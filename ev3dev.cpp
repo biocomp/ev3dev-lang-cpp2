@@ -254,26 +254,33 @@ bool device::connect(
 {
     using namespace std;
 
+    DEBUG_PRINT("Connecting dir='", dir, "', pattern='", pattern, "',...\n");
+
     const size_t pattern_length = pattern.length();
 
     bool result{false};
-    _system.ListFiles(dir, [&](zstring_ref fileName) {
+    _system->ListFiles(dir, [&](zstring_ref fileName) {
+        DEBUG_PRINT("Considering file '", fileName, "'...\n");
         if (strncmp(fileName.c_str(), pattern.c_str(), pattern_length)==0) {
             try {
                 _path = dir + fileName.c_str() + '/';
+                DEBUG_PRINT("File '", fileName, "' matched the file, considering _path='", _path, "'\n");
 
                 bool bMatch = true;
                 for (auto &m : match) {
                     const auto &attribute = m.first;
                     const auto &matches   = m.second;
-                    const auto strValue   = get_attr_string(attribute);
+                    const auto actualValue   = get_attr_string(attribute);
 
                     if (!matches.empty() && !matches.begin()->empty() &&
-                            (matches.find(strValue) == matches.end()))
+                            (matches.find(actualValue) == matches.end()))
                     {
+                        DEBUG_PRINT("Matched attribute '", m.first, "', actualValue='", actualValue, "', matches=", matches, "\n");
                         bMatch = false;
                         break;
                     }
+
+                    DEBUG_PRINT("DID NOT match attribute '", m.first, "', actualValue='", actualValue, "', matches=", matches, "\n");
                 }
 
                 if (bMatch) {
@@ -282,12 +289,15 @@ bool device::connect(
                 }
             } catch (...) { }
 
+            DEBUG_PRINT("_path='", _path, "' did not work\n");
             _path.clear();
         }
 
+        DEBUG_PRINT("Connecting succeeded! _path='", _path, "'\n");
         return true;
     });
 
+    DEBUG_PRINT("Connecting FAILED!\n");
     return result;
 }
 
@@ -323,7 +333,7 @@ int device::get_attr_int(const std::string &name) const {
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
     for(int attempt = 0; attempt < 2; ++attempt) {
-        auto &is = ifstream_open(_path + name, _system);
+        auto &is = ifstream_open(_path + name, *_system);
         if (is.is_open()) {
             int result = 0;
             try {
@@ -351,7 +361,7 @@ void device::set_attr_int(const std::string &name, int value) {
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
     for(int attempt = 0; attempt < 2; ++attempt) {
-        auto &os = ofstream_open(_path + name, _system);
+        auto &os = ofstream_open(_path + name, *_system);
         if (os.is_open()) {
             if (os.get() << value) return;
 
@@ -376,7 +386,7 @@ std::string device::get_attr_string(const std::string &name) const {
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &is = ifstream_open(_path + name, _system);
+    auto &is = ifstream_open(_path + name, *_system);
     if (is.is_open()) {
         string result;
         is.get() >> result;
@@ -393,7 +403,7 @@ void device::set_attr_string(const std::string &name, const std::string &value) 
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &os = ofstream_open(_path + name, _system);
+    auto &os = ofstream_open(_path + name, *_system);
     if (os.is_open()) {
         if (!(os.get() << value)) throw system_error(std::error_code(errno, std::system_category()));
         return;
@@ -409,7 +419,7 @@ std::string device::get_attr_line(const std::string &name) const {
     if (_path.empty())
         throw system_error(make_error_code(errc::function_not_supported), "no device connected");
 
-    auto &is = ifstream_open(_path + name, _system);
+    auto &is = ifstream_open(_path + name, *_system);
     if (is.is_open()) {
         string result;
         getline(is.get(), result);
@@ -507,7 +517,7 @@ sensor::sensor(address_type address, const std::set<sensor_type> &types, const I
 //-----------------------------------------------------------------------------
 bool sensor::connect(const std::map<std::string, std::set<std::string>> &match) noexcept
 {
-    std::string _strClassDir { _system.get_sys_root() + "/lego-sensor/" };
+    std::string _strClassDir { _system->get_sys_root() + "/lego-sensor/" };
     static const std::string _strPattern  { "sensor" };
 
     try {
@@ -593,7 +603,7 @@ const std::vector<char>& sensor::bin_data() const {
     }
 
     const string fname = _path + "bin_data";
-    auto &is = ifstream_open(fname, _system);
+    auto &is = ifstream_open(fname, *_system);
     if (is.is_open()) {
         is.get().read(_bin_data.data(), _bin_data.size());
         return _bin_data;
@@ -738,7 +748,7 @@ motor::motor(address_type address, const motor_type &t, const ISystem& system) :
 //-----------------------------------------------------------------------------
 bool motor::connect(const std::map<std::string, std::set<std::string>> &match) noexcept
 {
-    std::string _strClassDir { _system.get_sys_root() + "/tacho-motor/" };
+    std::string _strClassDir { _system->get_sys_root() + "/tacho-motor/" };
     static const std::string _strPattern  { "motor" };
 
     try {
@@ -767,7 +777,7 @@ nxt_motor::nxt_motor(address_type address, const ISystem& system)
 
 //-----------------------------------------------------------------------------
 dc_motor::dc_motor(address_type address, const ISystem& system) : device{system} {
-    std::string _strClassDir { _system.get_sys_root() + "/dc-motor/" };
+    std::string _strClassDir { _system->get_sys_root() + "/dc-motor/" };
     static const std::string _strPattern  { "motor" };
 
     connect(_strClassDir, _strPattern, {{ "address", { address }}});
@@ -784,7 +794,7 @@ constexpr char dc_motor::stop_action_brake[];
 
 //-----------------------------------------------------------------------------
 servo_motor::servo_motor(address_type address, const ISystem& system) : device{system} {
-    std::string _strClassDir { _system.get_sys_root() + "/servo-motor/" };
+    std::string _strClassDir { _system->get_sys_root() + "/servo-motor/" };
     static const std::string _strPattern  { "motor" };
 
     connect(_strClassDir, _strPattern, {{ "address", { address }}});
@@ -797,7 +807,7 @@ constexpr char servo_motor::polarity_inversed[];
 
 //-----------------------------------------------------------------------------
 led::led(std::string name, const ISystem& system) : device{system} {
-    std::string _strClassDir { _system.get_sys_root() + "/leds/" };
+    std::string _strClassDir { _system->get_sys_root() + "/leds/" };
     connect(_strClassDir, name, std::map<std::string, std::set<std::string>>());
 }
 
@@ -934,7 +944,7 @@ power_supply::power_supply(std::string name, const ISystem& system) : device{sys
     if (name.empty())
         name = "lego-ev3-battery";
 
-    connect(_system.get_sys_root() + "/power_supply", name, std::map<std::string, std::set<std::string>>());
+    connect(_system->get_sys_root() + "/power_supply", name, std::map<std::string, std::set<std::string>>());
 }
 
 //-----------------------------------------------------------------------------
@@ -1247,7 +1257,7 @@ lego_port::lego_port(address_type address, const ISystem& system) : device{syste
 //-----------------------------------------------------------------------------
 bool lego_port::connect(const std::map<std::string, std::set<std::string>> &match) noexcept
 {
-    std::string _strClassDir { _system.get_sys_root() + "/lego-port/" };
+    std::string _strClassDir { _system->get_sys_root() + "/lego-port/" };
     static const std::string _strPattern  { "port" };
 
     try {

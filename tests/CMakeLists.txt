@@ -1,8 +1,7 @@
 add_executable(api_tests api_tests.cpp)
 
-target_link_libraries(api_tests PRIVATE ev3dev project_options project_warnings catch_main)
+target_link_libraries(api_tests PRIVATE ev3dev project_options project_warnings catch_main Catch2::Catch2)
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Catch.cmake)
 
 catch_discover_tests(
     api_tests

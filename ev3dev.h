@@ -26,6 +26,8 @@
 
 #pragma once
 
+#include "debug_print.h"
+
 #include <map>
 #include <set>
 #include <string>
@@ -166,8 +168,24 @@ extern RealSystem default_system;
 //-----------------------------------------------------------------------------
 class device {
     public:
-        device(const ISystem& system) : _system{system} {}
+        device(const ISystem& system) : _system{&system} {}
+        device(const device& other)
+            : _path{other._path}
+            , _system{other._system} {
+        DEBUG_PRINT("Copying device: path=", _path);
+        }
 
+        device& operator=(const device& other) {
+            _path = other._path;
+            _system = other._system;
+            DEBUG_PRINT("Copy assigning device: path=", _path);
+
+            return *this;
+        }
+
+        /// @brief Finds a file name for the device from \a dir,
+        /// @param
+        /// @return 
         bool connect(const std::string &dir,
                 const std::string &pattern,
                 const std::map<std::string, std::set<std::string>> &match) noexcept;
@@ -192,7 +210,7 @@ class device {
     protected:
         std::string _path;
         mutable int _device_index = -1;
-        const ISystem& _system;
+        const ISystem* _system;
 };
 
 //-----------------------------------------------------------------------------

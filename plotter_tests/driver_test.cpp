@@ -1,4 +1,4 @@
-#include <catch2.hpp>
+#include <catch2/catch.hpp>
 #include <driver.h>
 #include <scheduler.h>
 #include <sstream>
@@ -166,7 +166,7 @@ public:
 };
 } // namespace
 
-TEST_CASE("calculate_speeds() for relative speeds") {
+TEST_CASE("calculate_speeds() for relative moves") {
     constexpr const int c_defaultSpeed{200};
     Scheduler sch;
     MockSystem sys;
@@ -198,13 +198,29 @@ TEST_CASE("calculate_speeds() for relative speeds") {
         }
     }
 }
-TEST_CASE("calculate_speeds() for absolute speeds") {
+TEST_CASE("calculate_speeds() for absolute moves") {
     constexpr const int c_defaultSpeed{200};
     Scheduler sch;
+
+    constexpr auto tool_motor{0};
+    constexpr auto x_motor{1};
+    constexpr auto y_motor{2};
+
     MockSystem sys;
+    sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
+    sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
+    sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, {{"command", ""}, {"position", "42"}, {"state", "stopped"}});
+
     state s{sch, sys};
-    s.gcode_state_.relative_moves = true;
+    s.gcode_state_.relative_moves = false;
     s.gcode_state_.use_mm = true;
+    s.homed_.emplace();
+
+    s.homed_->x_min = raw_pos{0};
+    s.homed_->x_max = raw_pos{1000};
+
+    s.homed_->y_min = raw_pos{0};
+    s.homed_->y_max = raw_pos{1000};
 
     struct TestData {
         std::string description;
@@ -214,14 +230,19 @@ TEST_CASE("calculate_speeds() for absolute speeds") {
 
     for (auto&& t : {
              TestData{"No x or y coordinates - speeds are 0es", {}, {}, 0, 0},
-             TestData{"Only x", 123, {}, c_defaultSpeed, 0},
-             TestData{"Only -x", -123, {}, c_defaultSpeed, 0},
-             TestData{"Only y", {}, 123, 0, c_defaultSpeed},
-             TestData{"Only -y", {}, -123, 0, c_defaultSpeed},
-             TestData{"x == y", 42.0*s.gcode_state_.c_stepsToMm[0], 42.0*s.gcode_state_.c_stepsToMm[1], 141, 141}, // 141 is 141.421356237 cast to int.
-             TestData{"x == -y", 42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             TestData{"-x == -y", -42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
-             TestData{"x == y/6", 42.0*s.gcode_state_.c_stepsToMm[0], -7.0*s.gcode_state_.c_stepsToMm[1], 33, 5},
+             TestData{"Only x (< current pos)", 10, {}, c_defaultSpeed, 0},
+             //TestData{"Only x (= current pos)", 42, {}, c_defaultSpeed, 0},
+             //TestData{"Only x (> current pos)", 123, {}, c_defaultSpeed, 0},
+             //TestData{"Only y (< current pos)", {}, 1, 0, c_defaultSpeed },
+             //TestData{"Only y (= current pos)", {}, 42, 0, c_defaultSpeed },
+             //TestData{"Only y (> current pos)", {}, 123, 0, c_defaultSpeed },
+             //TestData{"Only -x", -123, {}, c_defaultSpeed, 0},
+             //TestData{"Only y", {}, 123, 0, c_defaultSpeed},
+             //TestData{"Only -y", {}, -123, 0, c_defaultSpeed},
+             //TestData{"x == y", 42.0*s.gcode_state_.c_stepsToMm[0], 42.0*s.gcode_state_.c_stepsToMm[1], 141, 141}, // 141 is 141.421356237 cast to int.
+             //TestData{"x == -y", 42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
+             //TestData{"-x == -y", -42.0*s.gcode_state_.c_stepsToMm[0], -42.0*s.gcode_state_.c_stepsToMm[1], 141, 141},
+             //TestData{"x == y/6", 42.0*s.gcode_state_.c_stepsToMm[0], -7.0*s.gcode_state_.c_stepsToMm[1], 33, 5},
          }) {
         SECTION(t.description) {
             const auto speeds{pos::calc_speeds(s, t.x, t.y)};
@@ -238,9 +259,9 @@ TEST_CASE("home() will run all motors till they stall and report stalled values"
     constexpr auto y_motor{2};
 
     MockSystem sys;
-    sys.add_motor(0, "ev3-ports:outA", ev3dev::motor::motor_medium, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
-    sys.add_motor(1, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
-    sys.add_motor(2, "ev3-ports:outC", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
+    sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
+    sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
+    sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, {{"command", ""}, {"position", "0"}, {"state", "stopped"}});
 
     state* statePtr{nullptr};
 

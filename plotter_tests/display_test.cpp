@@ -1,5 +1,7 @@
 #include <display.h>
-#include <catch2.hpp>
+
+#define CATCH_CONFIG_MAIN
+#include <catch2/catch.hpp>
 #include <bitset>
 #include <algorithm>
 

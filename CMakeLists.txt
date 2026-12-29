@@ -1,10 +1,20 @@
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 3.11)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 project(ev3dev-lang-cpp)
 include(cmake/StandardProjectSettings.cmake)
+
+Include(FetchContent)
+
+FetchContent_Declare(
+  Catch2
+  GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+  GIT_TAG        v2.13.9 # or a later release
+)
+
+FetchContent_MakeAvailable(Catch2)
 
 add_library(project_options INTERFACE)
 
@@ -34,7 +44,6 @@ function(add_ev3_executable target sources)
 endfunction()
 
 enable_testing()
-add_subdirectory(third_party/catch)
 add_subdirectory(third_party/named_type)
 add_subdirectory(third_party/fmt)
 add_subdirectory(third_party/debug_assert)
