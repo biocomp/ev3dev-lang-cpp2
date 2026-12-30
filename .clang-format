@@ -1,4 +1,4 @@
-﻿---
+---
 AlignAfterOpenBracket: AlwaysBreak
 AlignConsecutiveMacros: 'true'
 AlignConsecutiveAssignments: 'false'
@@ -7,10 +7,11 @@ AlignOperands: 'false'
 AllowAllArgumentsOnNextLine: 'false'
 AllowAllConstructorInitializersOnNextLine: 'true'
 AllowAllParametersOfDeclarationOnNextLine: 'false'
-AllowShortBlocksOnASingleLine: 'true'
+AllowShortBlocksOnASingleLine: Never
 AllowShortCaseLabelsOnASingleLine: 'false'
 AllowShortFunctionsOnASingleLine: All
 AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
 BinPackArguments: 'false'
 BinPackParameters: 'false'
 BreakBeforeBraces: Attach
@@ -39,7 +40,10 @@ IndentCaseLabels: 'false'
 IndentPPDirectives: AfterHash
 IndentWidth: '4'
 IndentWrappedFunctionNames: 'false'
+InsertBraces: true
 Language: Cpp
+# Preserve the blank line after control blocks described in AGENTS.md.
+MaxEmptyLinesToKeep: 1
 NamespaceIndentation: Inner
 ObjCBinPackProtocolList: Never
 PenaltyBreakBeforeFirstCallParameter: '0'

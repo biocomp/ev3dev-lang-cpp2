@@ -1,10 +1,10 @@
 #include <catch2/catch.hpp>
 #include <driver.h>
 #include <scheduler.h>
-#include <sstream>
+#include <tests/mock_filesystem.h>
 #include <string>
-#include <unordered_map>
-#include <algorithm>
+#include <array>
+#include <cstdint>
 
 using namespace ev3plotter;
 
@@ -25,165 +25,107 @@ struct MockWidget : IWidget {
     std::unique_ptr<widget_state> make() const noexcept { return std::make_unique<MockState>(); }
 };
 
-struct MockSystem : ev3dev::ISystem {
-private:
-    struct FileData {
-        FileData(std::string initial_contents) : read{initial_contents} {}
-        std::istringstream read;
-        std::ostringstream write;
-    };
-
+struct MockSystem : test_support::MockFileSystem {
 public:
-    class MockMotor {
-    public:
-        MockMotor(std::unordered_map<std::string, FileData&> attributes) : attributes_{std::move(attributes)} {}
+    void System(const char*) const override { FAIL("Unexpected system command"); }
 
-        auto get(const std::string& attribute) const noexcept -> decltype(auto) {
-            return attributes_.at(attribute).write.str();
-        }
+    using MockFileSystem::set_file_value;
 
-        void set(const std::string& attribute, const std::string& value) noexcept {
-            attributes_.at(attribute).read = std::istringstream{value};
-        }
-    private:
-        std::unordered_map<std::string, FileData&> attributes_;
-    };
+    std::string add_motor(std::size_t index, const std::string& address, const std::string& driver) {
+        const auto path{add_device_directory("tacho-motor", "motor" + std::to_string(index))};
+        set_file_value(path + "address", address);
+        set_file_value(path + "driver_name", driver);
+        return path;
+    }
+};
 
-    struct MockOstream : ev3dev::file_ostream {
-        MockOstream(std::ostream& stream)
-            : is_open_{true},
-            stream_{stream} {}
-        MockOstream()
-            : is_open_{false} {}
+class MockMotor {
+public:
+    using RunDirectCallback = std::function<void(int)>;
 
-        bool is_open() const override { return true; }
-        void close() override {}
-        void clear() override {}
-        void prepare(const std::string&) override {}
-
-        std::ostream& get() override { return stream_; }
-        const std::ostream& get() const override { return stream_; }
-
-      private:
-        std::ostringstream defaultStream_;
-        bool is_open_;
-        std::ostream& stream_{defaultStream_};
-    };
-
-    struct MockIstream : ev3dev::file_istream {
-        MockIstream(std::istream& stream)
-            : is_open_{true}
-            , stream_{stream} {}
-        MockIstream()
-            : is_open_{false} {}
-
-        bool is_open() const override { return true; }
-        void close() override {}
-        void clear() override {}
-
-        void prepare(const std::string&) override {
-            stream_.clear(); // clear the `failbit` and `eofbit`
-            stream_.seekg(0);
-        }
-
-        std::istream& get() override { return stream_; }
-        const std::istream& get() const override { return stream_; }
-
-      private:
-        std::istringstream defaultStream_;
-        bool is_open_;
-        std::istream& stream_{defaultStream_};
-    };
-
-    ev3dev::file_ostream& OpenForWrite(const std::string& path) const override {
-        auto found = files_.find(path);
-        auto it = found == files_.end() ? outputs_.try_emplace(path).first
-                                        : outputs_.try_emplace(path, found->second.write).first;
-        it->second.prepare(path);
-        return it->second;
+    MockMotor(MockSystem& sys, std::size_t index, const std::string& address, const std::string& driver, int position)
+        : sys_{sys}, path_{sys.add_motor(index, address, driver)} {
+        set_position(position);
+        set_state("stopped");
+        sys_.on_write(path_ + "duty_cycle_sp", [this](const auto& value) { duty_cycle_ = std::stoi(value); });
+        sys_.on_write(path_ + "command", [this](const auto& value) { handle_command(value); });
     }
 
-    ev3dev::file_istream& OpenForRead(const std::string& path) const override {
-        auto found = files_.find(path);
-        auto it = found == files_.end() ? inputs_.try_emplace(path).first
-                                        : inputs_.try_emplace(path, found->second.read).first;
-        it->second.prepare(path);
-        return it->second;
+    MockMotor(const MockMotor&) = delete;
+    MockMotor& operator=(const MockMotor&) = delete;
+
+    ~MockMotor() {
+        sys_.on_write(path_ + "command", {});
+        sys_.on_write(path_ + "duty_cycle_sp", {});
     }
 
-    void System(const char*) const override {
-        INFO("Should not be called!");
-        REQUIRE(false);
-    }
+    void on_run_direct(RunDirectCallback callback) { run_direct_ = std::move(callback); }
 
-    const std::string& get_sys_root() const override { return sys_root_; }
-
-    void ListFiles(ev3dev::zstring_ref dir, const std::function<bool(ev3dev::zstring_ref)>& fileFound) const override {
-        auto foundDir = dirs_.find(std::string{dir.c_str(), dir.size()});
-        if (foundDir != dirs_.end()) {
-            for (auto&& f : foundDir->second) {
-                if (! fileFound(f)) {
-                    break;
-                }
+    void set_mechanical_limits(int min, int max) {
+        on_run_direct([this, min, max](int duty) {
+            if (duty > 0) {
+                stall_at(max);
+            } else if (duty < 0) {
+                stall_at(min);
             }
+        });
+    }
+
+    void set_position(int position) { sys_.set_file_value(path_ + "position", std::to_string(position)); }
+
+    void stall_at(int position) {
+        set_position(position);
+        set_state("running stalled");
+    }
+
+    void on_command(MockSystem::WriteCallback observer) { observer_ = std::move(observer); }
+
+private:
+    void set_state(const std::string& value) { sys_.set_file_value(path_ + "state", value); }
+
+    void handle_command(const std::string& command) {
+        if (observer_) {
+            observer_(command);
+        }
+
+        if (command == "reset") {
+            duty_cycle_ = 0;
+            set_position(0);
+            set_state("stopped");
+        } else if (command == "stop") {
+            set_state("stopped");
+        } else if (command == "run-direct") {
+            set_state("running");
+            if (run_direct_) {
+                run_direct_(duty_cycle_);
+            }
+        } else {
+            throw std::runtime_error{"Unsupported mock motor command: " + command};
         }
     }
 
-    void add_motor(
-        int index,
-        std::string address,
-        std::string driver_name,
-        std::initializer_list<std::pair<std::string, std::string>> otherAttributesAndValues) {
-        dirs_[sys_root_ + "/tacho-motor/"].push_back("motor" + std::to_string(index));
-
-        std::unordered_map<std::string, FileData&> attributes;
-        const auto file_root = sys_root_ + "/tacho-motor/motor" + std::to_string(index) + "/";
-
-        const auto add_attribute{[&](auto&& name, auto&& value) {
-            const auto& file = files_.emplace(file_root + name, value).first;
-            attributes.emplace(name, file->second);
-        }};
-
-        add_attribute("address", address);
-        add_attribute("driver_name", driver_name);
-
-        for (auto&& a : otherAttributesAndValues) {
-            add_attribute(a.first, a.second);
-        }
-
-        motors_[index].emplace(attributes);
-    }
-
-    MockMotor& get_motor(int index) { return *motors_[index]; }
-
-  private:
-    mutable std::unordered_map<std::string, FileData> files_;
-    mutable std::unordered_map<std::string, MockIstream> inputs_;
-    mutable std::unordered_map<std::string, MockOstream> outputs_;
-    std::unordered_map<std::string, std::vector<std::string>> dirs_;
-    std::string sys_root_{"/some/sys/root"};
-    std::optional<MockMotor> motors_[3];
+    MockSystem& sys_;
+    const std::string path_;
+    int duty_cycle_{};
+    RunDirectCallback run_direct_{};
+    MockSystem::WriteCallback observer_{};
 };
 
 struct MotorFixture {
-    static constexpr int tool_motor{0};
-    static constexpr int x_motor{1};
-    static constexpr int y_motor{2};
-    MockSystem sys{};
+public:
+    explicit MotorFixture(int position = 0)
+        : tool_motor{sys, 0, "ev3-ports:outA", ev3dev::motor::motor_medium, position},
+          x_motor{sys, 1, "ev3-ports:outB", ev3dev::motor::motor_large, position},
+          y_motor{sys, 2, "ev3-ports:outC", ev3dev::motor::motor_large, position} {}
 
-    explicit MotorFixture(int position = 0) {
-        const std::initializer_list<std::pair<std::string, std::string>> attributes{
-            {"command", ""}, {"position", std::to_string(position)}, {"state", "stopped"}};
-        sys.add_motor(tool_motor, "ev3-ports:outA", ev3dev::motor::motor_medium, attributes);
-        sys.add_motor(x_motor, "ev3-ports:outB", ev3dev::motor::motor_large, attributes);
-        sys.add_motor(y_motor, "ev3-ports:outC", ev3dev::motor::motor_large, attributes);
-    }
+    MockSystem sys{};
+    MockMotor tool_motor;
+    MockMotor x_motor;
+    MockMotor y_motor;
 };
 
 struct PositionedFixture : MotorFixture {
-    Scheduler scheduler{};
-    state machine{scheduler, sys};
-
+public:
     PositionedFixture() : MotorFixture{42} {
         machine.gcode_state_.relative_moves = false;
         machine.gcode_state_.use_mm = true;
@@ -191,6 +133,9 @@ struct PositionedFixture : MotorFixture {
         limits.x_min = limits.y_min = raw_pos{0};
         limits.x_max = limits.y_max = raw_pos{1000};
     }
+
+    Scheduler scheduler{};
+    state machine{scheduler, sys};
 };
 
 using Coordinate = std::optional<double>;
@@ -240,107 +185,112 @@ TEST_CASE_METHOD(MotorFixture, "Identical motor paths in different systems have 
     MotorFixture other{73};
     ev3dev::large_motor first{ev3dev::OUTPUT_B, sys};
     ev3dev::large_motor second{ev3dev::OUTPUT_B, other.sys};
-    sys.get_motor(x_motor).set("position", "42");
+    x_motor.set_position(42);
     CHECK(first.position() == 42);
     CHECK(second.position() == 73);
+    std::string first_command{};
+    std::string second_command{};
+    x_motor.on_command([&](const auto& value) { first_command = value; });
+    other.x_motor.on_command([&](const auto& value) { second_command = value; });
     first.reset();
     second.stop();
-    CHECK(sys.get_motor(x_motor).get("command") == "reset");
-    CHECK(other.sys.get_motor(x_motor).get("command") == "stop");
+    sys.check_callbacks();
+    other.sys.check_callbacks();
+    CHECK(first_command == "reset");
+    CHECK(second_command == "stop");
 }
 
-TEST_CASE_METHOD(MotorFixture, "home() will run all motors till they stall and report stalled values", "[driver][homing]") {
-    state* statePtr{nullptr};
+TEST_CASE_METHOD(MotorFixture, "Direct drive callbacks receive independent signed duty cycles", "[driver][motor]") {
+    ev3dev::large_motor x{ev3dev::OUTPUT_B, sys};
+    ev3dev::large_motor y{ev3dev::OUTPUT_C, sys};
+    std::vector<int> duties{};
+    x_motor.on_run_direct([&](int duty) {
+        duties.push_back(duty);
+        x_motor.stall_at(17);
+    });
+    y_motor.set_mechanical_limits(-80, 90);
 
-    int step{0};
-    auto mock{[&] {
-        CAPTURE(step);
-        switch (step) {
-        case 0:
-            REQUIRE(sys.get_motor(tool_motor).get("command") == "resetrun-direct");
-            sys.get_motor(tool_motor).set("position", "-30");
-            sys.get_motor(tool_motor).set("state", "running stalled");
-            break;
+    x.set_duty_cycle_sp(-37);
+    y.set_duty_cycle_sp(22);
+    y.run_direct();
+    x.run_direct();
+    x.stop();
+    x.set_duty_cycle_sp(45).run_direct();
+    sys.check_callbacks();
 
-        case 1:
-            sys.get_motor(tool_motor).set("state", "stopped");
+    CHECK(duties == std::vector<int>{-37, 45});
+    CHECK(x.position() == 17);
+    CHECK(y.position() == 90);
+    CHECK(x.state().count("stalled") == 1);
+    x.stop();
+    CHECK(x.state().count("stalled") == 0);
+    CHECK(y.state().count("stalled") == 1);
+}
 
-            REQUIRE(sys.get_motor(x_motor).get("command") == "resetrun-direct");
-            sys.get_motor(x_motor).set("position", "60");
-            sys.get_motor(x_motor).set("state", "running stalled");
-            break;
-
-        case 2:
-            sys.get_motor(x_motor).set("state", "stopped");
-
-            REQUIRE(sys.get_motor(x_motor).get("command") == "resetrun-directstoprun-direct");
-            sys.get_motor(x_motor).set("position", "-60");
-            sys.get_motor(x_motor).set("state", "running stalled");
-            break;
-
-        case 3:
-            sys.get_motor(x_motor).set("state", "stopped");
-
-            REQUIRE(sys.get_motor(y_motor).get("command") == "resetrun-direct");
-            sys.get_motor(y_motor).set("position", "-1000");
-            sys.get_motor(y_motor).set("state", "running stalled");
-            break;
-
-        case 4:
-            sys.get_motor(y_motor).set("state", "stopped");
-
-            REQUIRE(sys.get_motor(y_motor).get("command") == "resetrun-directstoprun-direct");
-            sys.get_motor(y_motor).set("position", "1000");
-            sys.get_motor(y_motor).set("state", "running stalled");
-            break;
-
-        case 5:
-            // Supposed to be going for better tool down homing position. But doesn't yet.
-            break;
-
-        case 6:
-            sys.get_motor(y_motor).set("state", "stopped");
-
-            REQUIRE(sys.get_motor(tool_motor).get("command") == "resetrun-directstoprun-direct");
-            sys.get_motor(tool_motor).set("position", "40");
-            sys.get_motor(tool_motor).set("state", "running stalled");
-            break;
-
-        case 7: // Next step will show the dialog, and this one does nothing.
-            break;
-
-        case 8:
-            statePtr->widget_->handle_event(ev3plotter::event::ok);
-            break;
-
-        default:
-            break;
+namespace {
+struct HomingFixture : MotorFixture {
+public:
+    void run_homing() {
+        const std::array<MockMotor*, 3> motors{&tool_motor, &x_motor, &y_motor};
+        for (std::size_t i{0}; i < motors.size(); ++i) {
+            motors[i]->on_command([this, i](const auto& command) { commands_by_motor[i].push_back(command); });
         }
 
-        ++step;
-    }};
+        commands::home(machine, scheduler, previous, [this](const auto& result) {
+            REQUIRE(result.index() == 0);
+            results = std::get<0>(result);
+        });
+        REQUIRE(machine.widget_);
+        progress_dialog = reinterpret_cast<std::uintptr_t>(machine.widget_.get());
+        scheduler.run();
+        REQUIRE(accepted);
+        REQUIRE(results);
 
-    Scheduler scheduler{mock};
+        const std::vector<std::string> expected{"reset", "run-direct", "stop", "run-direct", "stop"};
+        for (std::size_t i{0}; i < motors.size(); ++i) {
+            motors[i]->on_command({});
+            CAPTURE(i);
+            CHECK(commands_by_motor[i] == expected);
+        }
+    }
 
-    state s{scheduler, sys};
-    statePtr = &s;
-    MockWidget widget;
-    bool done{false};
+    std::optional<homing_results> results{};
 
-    homing_results results;
-    commands::home(s, scheduler, widget, [&](auto&& r) {
-        REQUIRE(r.index() == 0);
-        done = true;
-        results = std::get<0>(r);
-    });
+private:
+    void after_step() {
+        sys.check_callbacks();
+        if (++callbacks > 100) {
+            FAIL("Homing did not finish within 100 scheduler callbacks");
+        }
 
-    scheduler.run();
+        if (! accepted && reinterpret_cast<std::uintptr_t>(machine.widget_.get()) != progress_dialog) {
+            REQUIRE(machine.widget_);
+            accepted = true;
+            machine.widget_->handle_event(event::ok);
+        }
+    }
 
-    REQUIRE(done);
-    CHECK(results.x_min.get() == 30);
-    CHECK(results.x_max.get() == -30);
-    CHECK(results.y_min.get() == -650);
-    CHECK(results.y_max.get() == 970);
-    CHECK(results.tool_up_pos.get() == -10);
-    CHECK(results.tool_down_pos.get() == 25);
+    Scheduler scheduler{[this] { after_step(); }};
+    state machine{scheduler, sys};
+    MockWidget previous{};
+    std::array<std::vector<std::string>, 3> commands_by_motor{};
+    std::uintptr_t progress_dialog{};
+    bool accepted{false};
+    int callbacks{0};
+};
+} // namespace
+
+TEST_CASE_METHOD(HomingFixture, "home() will run all motors till they stall and report stalled values", "[driver][homing]") {
+    tool_motor.set_mechanical_limits(-30, 40);
+    x_motor.set_mechanical_limits(-60, 60);
+    y_motor.set_mechanical_limits(-1000, 1000);
+
+    run_homing();
+
+    CHECK(results->x_min.get() == 30);
+    CHECK(results->x_max.get() == -30);
+    CHECK(results->y_min.get() == -650);
+    CHECK(results->y_max.get() == 970);
+    CHECK(results->tool_up_pos.get() == -10);
+    CHECK(results->tool_down_pos.get() == 25);
 }

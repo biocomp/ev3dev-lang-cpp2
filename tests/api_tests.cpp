@@ -1,7 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include <vector>
-#include <sstream>
+#include "mock_filesystem.h"
 #include <cstdlib>
 #include <ev3dev.h>
 #include <unordered_map>
@@ -11,70 +11,10 @@ namespace ev3 = ev3dev;
 
 namespace
 {
-    struct MockSystem : ev3::ISystem {
-        struct MockOstream : ev3::file_ostream {
-            MockOstream(const std::string&, const std::string&) : _is_open{true} {}
-            MockOstream(const std::string&) : _is_open{false}  {}
-
-            bool is_open() const override { return true; }
-            void close() override { }
-            void clear() override { }
-            void prepare(const std::string&) override {}
-
-            std::ostream& get() override { return _stream; }
-            const std::ostream& get() const override { return _stream; }
-
-        private:
-            bool _is_open;
-            std::ostringstream _stream;
-        };
-
-        struct MockIstream : ev3::file_istream {
-            MockIstream(const std::string&, const std::string& contents) : _is_open{true}, _stream{contents} {}
-            MockIstream(const std::string&) : _is_open{false} {}
-
-            bool is_open() const override { return true; }
-            void close() override {  }
-            void clear() override {  }
-
-            void prepare(const std::string&) override {
-                _stream.clear(); // clear the `failbit` and `eofbit`
-                _stream.seekg(0);
-            }
-
-            std::istream& get() override { return _stream; }
-            const std::istream& get() const override { return _stream; }
-
-        private:
-            bool _is_open;
-            std::istringstream _stream;
-        };
-
-        ev3::file_ostream& OpenForWrite(const std::string &path) const override {
-            return open_stream(outputs_, path);
-        }
-
-        ev3::file_istream& OpenForRead(const std::string &path) const override {
-            return open_stream(inputs_, path);
-        }
-
+    struct MockSystem : test_support::MockFileSystem {
+    public:
         void System(const char *command) const override {
             system_calls.emplace_back(command);
-        }
-
-        const std::string& get_sys_root() const override {
-            return sys_root;
-        }
-
-        void ListFiles(ev3::zstring_ref dir, const std::function<bool(ev3::zstring_ref)>& fileFound) const override {
-            auto foundDir = dirs.find(std::string{dir.c_str(), dir.size()});
-            if (foundDir != dirs.end()){
-                for (auto&& f : foundDir->second) {
-                    if (!fileFound(f)) {
-                        break;
-                    }
-                }
-            }
         }
 
         void populate_arena(std::initializer_list<ev3::zstring_ref> devices) {
@@ -91,18 +31,15 @@ namespace
             }
         }
 
-    private:
-        mutable std::unordered_map<std::string, MockIstream> inputs_;
-        mutable std::unordered_map<std::string, MockOstream> outputs_;
+        mutable std::vector<std::string> system_calls;
 
-        template <typename TStream>
-        TStream& open_stream(std::unordered_map<std::string, TStream>& streams, const std::string& path) const {
-            auto found = files.find(path);
-            auto it = found == files.end() ? streams.try_emplace(path, path).first
-                                           : streams.try_emplace(path, path, found->second).first;
-            it->second.prepare(path);
-            return it->second;
-        }
+    private:
+        struct device_data {
+        public:
+            std::string path;
+            std::unordered_map<std::string, std::string> attributes;
+        };
+
         void add_device(const ev3::string_ref& dev_type, const ev3::string_ref& index, const ev3::string_ref& address) {
             const auto path{_mock_device_path.find(dev_type)};
             assert (path != _mock_device_path.end());
@@ -111,28 +48,17 @@ namespace
             const auto data{_mock_device_data.find(fullPath)};
             assert(data != _mock_device_data.end());
 
-            const auto filePathPrefix = sys_root + '/' + fullPath + std::string{index} + '/';
+            const auto filePathPrefix{add_device_directory(
+                std::string{path->second.first}, std::string{path->second.second} + std::string{index})};
             for (auto&& f : data->second) {
-                files[filePathPrefix + f.first] = f.second;
+                set_file_value(filePathPrefix + f.first, f.second);
             }
-            files[filePathPrefix + "address"] = address;
 
-            dirs[sys_root + '/' + std::string{path->second.first} + '/'].push_back(std::string{path->second.second} + std::string{index});
+            set_file_value(filePathPrefix + "address", std::string{address});
         }
-
-        struct device_data {
-            std::string path;
-            std::unordered_map<std::string, std::string> attributes;
-        };
 
         static const std::unordered_map<ev3::string_ref, std::pair<ev3::zstring_ref, ev3::zstring_ref>> _mock_device_path;
         static const std::unordered_map<ev3::string_ref, std::unordered_map<std::string, std::string>> _mock_device_data;
-
-    public:
-        std::unordered_map<std::string, std::string> files;
-        std::unordered_map<std::string, std::vector<std::string>> dirs;
-        std::string sys_root{"/some/sys/root"};
-        mutable std::vector<std::string> system_calls;
     };
 
     const std::unordered_map<ev3::string_ref, std::pair<ev3::zstring_ref, ev3::zstring_ref>> MockSystem::_mock_device_path{
