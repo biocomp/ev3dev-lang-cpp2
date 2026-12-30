@@ -126,7 +126,7 @@ public:
 
 struct PositionedFixture : MotorFixture {
 public:
-    PositionedFixture() : MotorFixture{42} {
+    PositionedFixture() : MotorFixture{start_steps} {
         machine.gcode_state_.relative_moves = false;
         machine.gcode_state_.use_mm = true;
         auto& limits{machine.homed_.emplace()};
@@ -134,6 +134,7 @@ public:
         limits.x_max = limits.y_max = raw_pos{1000};
     }
 
+    static constexpr int start_steps{42};
     Scheduler scheduler{};
     state machine{scheduler, sys};
 };
@@ -173,12 +174,46 @@ TEST_CASE_METHOD(PositionedFixture, "calculate_speeds() for absolute moves", "[d
             {10, std::nullopt, 200, 0},
             {1, std::nullopt, 200, 0},
             {std::nullopt, 1, 0, 200},
-            {std::nullopt, 10, 0, 200}
+            {std::nullopt, 10, 0, 200},
+            {123, std::nullopt, 200, 0},
+            {-123, std::nullopt, 200, 0},
+            {std::nullopt, 123, 0, 200},
+            {std::nullopt, -123, 0, 200},
+            {start_steps * GCodeState::c_stepsToMm[0], std::nullopt, 0, 0},
+            {std::nullopt, start_steps * GCodeState::c_stepsToMm[1], 0, 0}
         }))};
     CAPTURE(x, y);
     const auto speeds{pos::calc_speeds(machine, x, y)};
     CHECK(speeds.x == expectedX);
     CHECK(speeds.y == expectedY);
+}
+
+TEST_CASE_METHOD(PositionedFixture, "Absolute speeds use displacement from the current position", "[driver][speed][absolute]") {
+    const auto dx{GENERATE(-42, 0, 42)};
+    const auto dy{GENERATE(-42, 0, 42)};
+    CAPTURE(dx, dy);
+
+    const auto x{(start_steps + dx) * GCodeState::c_stepsToMm[0]};
+    const auto y{(start_steps + dy) * GCodeState::c_stepsToMm[1]};
+    const auto speeds{pos::calc_speeds(machine, x, y)};
+
+    if (dx != 0 && dy != 0) {
+        CHECK(speeds.x == 141);
+        CHECK(speeds.y == 141);
+    } else {
+        CHECK(speeds.x == (dx == 0 ? 0 : 200));
+        CHECK(speeds.y == (dy == 0 ? 0 : 200));
+    }
+}
+
+TEST_CASE_METHOD(PositionedFixture, "A 6-to-1 absolute move preserves the axis speed ratio", "[driver][speed][absolute]") {
+    const auto x{(start_steps + 42) * GCodeState::c_stepsToMm[0]};
+    const auto y{(start_steps - 7) * GCodeState::c_stepsToMm[1]};
+    const auto speeds{pos::calc_speeds(machine, x, y)};
+
+    REQUIRE(speeds.y > 0);
+    // Allow half a speed unit of rounding on each axis, expressed in X units.
+    CHECK(std::abs(speeds.x - 6 * speeds.y) <= 3);
 }
 
 TEST_CASE_METHOD(MotorFixture, "Identical motor paths in different systems have independent streams", "[driver][streams]") {

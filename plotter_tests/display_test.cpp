@@ -85,17 +85,6 @@ abcde
 2b
 1a
 )");
-
-//     REQUIRE(mirror_transpose(5, R"(
-// 12345
-// abcde
-// )") == R"(
-// 1a
-// 2b
-// 3c
-// 4d
-// 5e
-// )");
 }
 
 TEST_CASE("Test get_pixel by itself", "[display]") {
@@ -695,7 +684,6 @@ TEST_CASE_METHOD((MockDispay<85, 17>), "Symbols before digits", "[display]") {
     print_text(d, {2, 13}, "! !\"#$%&'-./", true);
     d.set({0, 13}, true);
 
-    //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
     REQUIRE(get_picture(buffer, displayWidth, displayHeight) == R"(
 ...................................#.................................................
 ...............#.#.................#............#...............#.................#..
@@ -721,7 +709,6 @@ TEST_CASE_METHOD((MockDispay<60, 17>), "Symbols after digits", "[display]") {
     print_text(d, {2, 13}, ":;<=>?@", true);
     d.set({0, 13}, true);
 
-    //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
     REQUIRE(get_picture(buffer, displayWidth, displayHeight) == R"(
 ............................................................
 ............................................................
@@ -753,7 +740,6 @@ TEST_CASE_METHOD((MockDispay<50, 17>), "Unknown symbols replaced with questionma
     print_text(d, {2, 13}, text, true);
     d.set({0, 13}, true);
 
-    //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
     REQUIRE(get_picture(buffer, displayWidth, displayHeight) == R"(
 ..................................................
 ..................................................
@@ -779,7 +765,6 @@ TEST_CASE_METHOD((MockDispay<30, 17>), "Symbols after chars", "[display]") {
     print_text(d, {2, 13}, "{|}~", true);
     d.set({0, 13}, true);
 
-    //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
     REQUIRE(get_picture(buffer, displayWidth, displayHeight) == R"(
 ..............................
 ....##..#..##.................
@@ -804,7 +789,6 @@ TEST_CASE_METHOD((MockDispay<30, 17>), "Symbols after chars", "[display]") {
 TEST_CASE_METHOD((MockDispay<29, 16>), "Chars can be cropped to any size", "[display]") {
     print_text(d, point{2, 13}, rect{{3, 3}, {24, 13}}, "{|}~", true);
 
-    //REQUIRE(mirror_transpose(displayWidth, get_picture(buffer, displayWidth, displayHeight)) == mirror_transpose(displayWidth, R"(
     REQUIRE(get_picture(buffer, displayWidth, displayHeight) == R"(
 .............................
 .............................
