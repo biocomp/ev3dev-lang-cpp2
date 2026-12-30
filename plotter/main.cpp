@@ -279,8 +279,8 @@ int main() {
 
     s.set_widget(main_menu.make());
 
-    auto prev_draw_time = Scheduler::clock::now();
-    auto prev_loop_time = Scheduler::clock::now();
+    auto prev_draw_time = sch.now();
+    auto prev_loop_time = sch.now();
     constexpr auto c_loopTime = std::chrono::milliseconds{100};
 
     std::function<void()> loop;
@@ -294,7 +294,7 @@ int main() {
             });
         }
 
-        const auto now = Scheduler::clock::now();
+        const auto now = sch.now();
 
         // Force redraw every 200 ms.
         if (s.draw(d, now - prev_draw_time > std::chrono::milliseconds{200})) {

@@ -1,6 +1,6 @@
 #include <catch2/catch.hpp>
 #include <driver.h>
-#include <scheduler.h>
+#include "simulated_clock.h"
 #include <tests/mock_filesystem.h>
 #include <string>
 #include <array>
@@ -212,6 +212,7 @@ TEST_CASE_METHOD(PositionedFixture, "A 6-to-1 absolute move preserves the axis s
     const auto speeds{pos::calc_speeds(machine, x, y)};
 
     REQUIRE(speeds.y > 0);
+
     // Allow half a speed unit of rounding on each axis, expressed in X units.
     CHECK(std::abs(speeds.x - 6 * speeds.y) <= 3);
 }
@@ -277,7 +278,11 @@ public:
         });
         REQUIRE(machine.widget_);
         progress_dialog = reinterpret_cast<std::uintptr_t>(machine.widget_.get());
+        const auto start{time.now()};
         scheduler.run();
+
+        // Six motor starts, plus the scheduler's polling intervals.
+        CHECK(time.now() - start >= 6 * std::chrono::milliseconds{300});
         REQUIRE(accepted);
         REQUIRE(results);
 
@@ -305,7 +310,8 @@ private:
         }
     }
 
-    Scheduler scheduler{[this] { after_step(); }};
+    test_support::SimulatedClock time{};
+    Scheduler scheduler{time, [this] { after_step(); }};
     state machine{scheduler, sys};
     MockWidget previous{};
     std::array<std::vector<std::string>, 3> commands_by_motor{};
@@ -328,4 +334,38 @@ TEST_CASE_METHOD(HomingFixture, "home() will run all motors till they stall and 
     CHECK(results->y_max.get() == 970);
     CHECK(results->tool_up_pos.get() == -10);
     CHECK(results->tool_down_pos.get() == 25);
+}
+
+TEST_CASE_METHOD(MotorFixture, "Stop interrupts homing during motor startup", "[driver][homing][timing]") {
+    using namespace std::chrono_literals;
+    test_support::SimulatedClock time{};
+    int callbacks{};
+    Scheduler scheduler{time, [&] {
+        if (++callbacks > 100) {
+            FAIL("Homing did not terminate after Stop");
+        }
+    }};
+    state machine{scheduler, sys};
+    machine.homed_.emplace();
+    MockWidget previous{};
+    std::optional<std::string> error{};
+    const auto start{scheduler.now()};
+    commands::home(machine, scheduler, previous, [&](const auto& result) {
+        REQUIRE(result.index() == 1);
+        error = std::get<1>(result);
+    });
+
+    scheduler.schedule(100ms, [&] {
+        CHECK(scheduler.now() - start == 100ms);
+        CHECK(machine.tool_motor.state().count("running") == 1);
+        REQUIRE(machine.widget_);
+        machine.widget_->handle_event(event::ok);
+        CHECK(machine.tool_motor.state().count("stopped") == 1);
+    });
+
+    scheduler.run();
+    sys.check_callbacks();
+    REQUIRE(error);
+    CHECK(*error == "Homing cancelled");
+    CHECK_FALSE(machine.homed_);
 }

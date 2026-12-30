@@ -1,6 +1,7 @@
 #ifndef EV3PLOGGER_SCHEDULER_H
 #define EV3PLOGGER_SCHEDULER_H
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -20,13 +21,26 @@ struct priority
 class Scheduler {
   public:
     using clock = std::chrono::steady_clock;
-    Scheduler(std::function<void()> afterStepCallback = {}) : afterStepCallback_{std::move(afterStepCallback)} {
 
-    }
+    struct IClock {
+      public:
+        virtual clock::time_point now() const = 0;
+        virtual void sleep_until(clock::time_point deadline) = 0;
+        virtual ~IClock() = default;
+    };
+
+    Scheduler(std::function<void()> afterStepCallback = {})
+        : Scheduler{real_clock(), std::move(afterStepCallback)} {}
+
+    // The injected clock must outlive the scheduler.
+    Scheduler(IClock& source, std::function<void()> afterStepCallback = {})
+        : source_{source}, afterStepCallback_{std::move(afterStepCallback)} {}
+
+    clock::time_point now() const { return source_.now(); }
 
     template <typename TFunc> void schedule(priority p, clock::duration after_this_time, TFunc&& f) {
         updates_.push_back(task
-            {p, after_this_time == clock::duration::zero() ? clock::time_point{} : clock::now() + after_this_time, std::forward<TFunc>(f)});
+            {p, after_this_time == clock::duration::zero() ? clock::time_point{} : now() + after_this_time, std::forward<TFunc>(f)});
     }
 
     template <typename TFunc> void schedule(priority p, TFunc&& f) {
@@ -40,13 +54,12 @@ class Scheduler {
 
     void run() {
         while (refresh()) {
-            if (schedule_[0].when == clock::time_point{} || schedule_[0].when < clock::now()) {
-                schedule_[0].callback();
-            } else {
-                std::this_thread::sleep_until(schedule_[0].when);
-                schedule_[0].callback();
+            const auto deadline{schedule_.front().when};
+            if (deadline != clock::time_point{} && deadline > now()) {
+                source_.sleep_until(deadline);
             }
 
+            schedule_.front().callback();
             if (afterStepCallback_) {
                 afterStepCallback_();
             }
@@ -58,6 +71,12 @@ class Scheduler {
     }
 
   private:
+    struct SteadyClock final : IClock {
+      public:
+        clock::time_point now() const override { return clock::now(); }
+        void sleep_until(clock::time_point deadline) override { std::this_thread::sleep_until(deadline); }
+    };
+
     struct task {
         std::optional<priority> priority_;
         clock::time_point when;
@@ -72,6 +91,11 @@ class Scheduler {
         }
     };
 
+    static IClock& real_clock() {
+        static SteadyClock source{};
+        return source;
+    }
+
     bool refresh() {
         std::stable_sort(updates_.begin(), updates_.end(), compare_tasks{});
         const auto schedule_prev_size = schedule_.size();
@@ -85,6 +109,7 @@ class Scheduler {
         return ! schedule_.empty();
     }
 
+    IClock& source_;
     std::function<void()> afterStepCallback_;
     std::vector<task> schedule_;
     std::vector<task> updates_;

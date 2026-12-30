@@ -5,7 +5,6 @@
 #include <fmt/core.h>
 #include <fmt/ostream.h>
 #include <fmt/ranges.h>
-#include <thread>
 #include <variant>
 #include <string>
 #include <optional>
@@ -124,7 +123,7 @@ void commands::home(
             homing_message_{[&]() {
                 if (isValid_) {
                     return Message{"Homing, please wait...", make_step_text(current_step_, "tool up"), "Stop", [this] {
-                                       finish(true);
+                                       finish(false);
                                    }};
                 } else {
                     std::vector<std::string> notConnected{};
@@ -149,37 +148,38 @@ void commands::home(
             }
 
         void step() {
+            auto delay{std::chrono::milliseconds{10}};
             switch (local_state_) {
             case home::start:
+                s_.homed_.reset();
                 s_.tool_motor.reset();
                 s_.x_motor.reset();
                 s_.y_motor.reset();
 
-                start_motor(s_.tool_motor, -30);
-                local_state_ = home::homing_tool_up;
+                delay = start_motor(s_.tool_motor, -30, home::homing_tool_up);
                 break;
 
             case home::homing_tool_up:
                 if (finish_homing(s_.tool_motor, +20, results_.tool_up_pos)) {
-                    start_homing(s_.x_motor, +50, "x min (left)", home::homing_x_left);
+                    delay = start_homing(s_.x_motor, +50, "x min (left)", home::homing_x_left);
                 }
                 break;
 
             case home::homing_x_left:
                 if (finish_homing(s_.x_motor, -30, results_.x_min)) {
-                    start_homing(s_.x_motor, -50, "x max (right)", home::homing_x_right);
+                    delay = start_homing(s_.x_motor, -50, "x max (right)", home::homing_x_right);
                 }
                 break;
 
             case home::homing_x_right:
                 if (finish_homing(s_.x_motor, +30, results_.x_max)) {
-                    start_homing(s_.y_motor, -40, "y min", home::homing_y_min);
+                    delay = start_homing(s_.y_motor, -40, "y min", home::homing_y_min);
                 }
                 break;
 
             case home::homing_y_min:
                 if (finish_homing(s_.y_motor, +350, results_.y_min)) {
-                    start_homing(s_.y_motor, +40, "y max", home::homing_y_max);
+                    delay = start_homing(s_.y_motor, +40, "y max", home::homing_y_max);
                 }
                 break;
 
@@ -190,7 +190,7 @@ void commands::home(
                 break;
 
             case home::go_for_homing_tool_down:
-                start_homing(s_.tool_motor, +20, "tool down", home::homing_tool_down);
+                delay = start_homing(s_.tool_motor, +20, "tool down", home::homing_tool_down);
                 break;
 
             case home::homing_tool_down:
@@ -212,10 +212,10 @@ void commands::home(
                 return done_(results_);
 
             case home::stop_failed:
-                return done_("Homing failed!"s);
+                return done_(isValid_ ? "Homing cancelled"s : "Homing failed!"s);
             }
 
-            scheduler_.schedule(std::chrono::milliseconds{10}, [this_ = shared_from_this()]{ this_->step(); });
+            schedule_step(delay);
         }
 
       private:
@@ -236,6 +236,7 @@ void commands::home(
             stop_failed
         } local_state_{isValid_ ? home::start : home::showing_results};
 
+        ev3dev::motor* active_motor_{nullptr};
         int current_step_{1};
 
         Message homing_message_;
@@ -255,7 +256,16 @@ void commands::home(
                 "\nPress 'ok' to stop.";
         }
 
+        void schedule_step(std::chrono::milliseconds delay) {
+            scheduler_.schedule(delay, [self = shared_from_this()] { self->step(); });
+        }
+
         void finish(bool success) {
+            if (active_motor_) {
+                active_motor_->stop();
+                active_motor_ = nullptr;
+            }
+
             s_.set_widget(prevWidget_.make());
             if (success) {
                 local_state_ = home::stop;
@@ -271,26 +281,30 @@ void commands::home(
 
         bool stalled(ev3dev::motor& motor) { return has_state(motor, motor.state_stalled); }
 
-        void start_motor(ev3dev::motor& motor, int cycle_sp) {
+        [[nodiscard]] std::chrono::milliseconds start_motor(ev3dev::motor& motor, int cycle_sp, home next_state) {
             motor.set_polarity(motor.polarity_normal).set_duty_cycle_sp(cycle_sp).run_direct();
-            std::this_thread::sleep_for(std::chrono::milliseconds{300});
+            active_motor_ = &motor;
+            local_state_ = next_state;
+
+            // Let the motor start before checking for a stall. Other tasks can still run.
+            return std::chrono::milliseconds{300};
         }
 
         bool finish_homing(ev3dev::motor& motor, int change_pos_by, raw_pos& store_pos) {
             if (stalled(motor)) {
                 store_pos = raw_pos{motor.position() + change_pos_by};
                 motor.stop();
-                // std::this_thread::sleep_for(std::chrono::milliseconds{300});
+                active_motor_ = nullptr;
                 return true;
             }
 
             return false;
         }
 
-        void start_homing(ev3dev::motor& motor, int cycle_sp, const std::string& step_text, home next_state) {
+        [[nodiscard]] std::chrono::milliseconds start_homing(
+            ev3dev::motor& motor, int cycle_sp, const std::string& step_text, home next_state) {
             homing_message_.update_text(make_step_text(current_step_, step_text));
-            start_motor(motor, cycle_sp);
-            local_state_ = next_state;
+            return start_motor(motor, cycle_sp, next_state);
         }
     };
 
