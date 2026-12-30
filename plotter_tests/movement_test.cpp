@@ -1,4 +1,6 @@
 #include "mock_motor.h"
+#include <algorithm>
+#include <functional>
 #include <catch2/catch.hpp>
 #include <driver.h>
 
@@ -13,8 +15,16 @@ public:
         sys.check_callbacks();
     }
 
+    std::function<void(int, int)> check_position{};
     Scheduler scheduler{time, [this] {
         sys.check_callbacks();
+        if (check_position) {
+            const auto px{x.position()};
+            const auto py{y.position()};
+            CAPTURE(px, py);
+            check_position(px, py);
+        }
+
         if (++steps > 2000 || time.now().time_since_epoch() > 15s) {
             FAIL("Movement did not finish within the simulation budget");
         }
@@ -130,6 +140,7 @@ TEST_CASE_METHOD(MovementFixture, "Plotter moves three axes on one clock and com
         CHECK(machine.tool_motor.state().count("holding") == 1);
     });
 
+    check_position = [](int px, int py) { CHECK(px == -2 * py); };
     scheduler.run();
     CHECK(completed == 1);
     CHECK(x.position() == 200 * sign);
@@ -173,8 +184,51 @@ TEST_CASE_METHOD(MovementFixture, "Calculated diagonal speeds drive both axes in
         CHECK(x.position() > 0);
     });
 
+    check_position = [](int px, int py) { CHECK(px == py); };
     scheduler.run();
     REQUIRE(completed);
+    CHECK(x.position() == 100);
+    CHECK(y.position() == 100);
+}
+
+TEST_CASE_METHOD(MovementFixture, "Diagonal movement follows a line from an offset start", "[movement]") {
+    x_motor.set_position(10);
+    y_motor.set_position(20);
+    check_position = [](int px, int py) { CHECK(px - 10 == 2 * (py - 20)); };
+
+    commands::go(machine, scheduler, raw_pos{210}, raw_pos{120}, {}, 200, 100, nullptr);
+    scheduler.run();
+    CHECK(x.position() == 210);
+    CHECK(y.position() == 120);
+}
+
+TEST_CASE_METHOD(MovementFixture, "Tool movement leaves both carriage axes stationary", "[movement]") {
+    x_motor.set_position(2);
+    y_motor.set_position(5);
+    check_position = [](int px, int py) {
+        CHECK(px == 2);
+        CHECK(py == 5);
+    };
+
+    commands::go(machine, scheduler, {}, {}, raw_pos{40}, nullptr);
+    scheduler.run();
+    CHECK(machine.tool_motor.position() == 40);
+}
+
+TEST_CASE_METHOD(MovementFixture, "Early X arrival bends a diagonal despite an exact endpoint", "[movement]") {
+    int max_gap{};
+    check_position = [&](int px, int py) {
+        const auto gap{px - py};
+        CHECK(gap >= 0);
+        CHECK(gap <= 50);
+        max_gap = std::max(max_gap, gap);
+    };
+
+    commands::go(machine, scheduler, raw_pos{100}, raw_pos{100}, {}, 200, 100, nullptr);
+    scheduler.run();
+
+    // At 500 ms X reaches 100 while Y is only halfway there.
+    CHECK(max_gap == 50);
     CHECK(x.position() == 100);
     CHECK(y.position() == 100);
 }
