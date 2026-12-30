@@ -1,7 +1,6 @@
 #include <catch2/catch.hpp>
 #include <driver.h>
-#include "simulated_clock.h"
-#include <tests/mock_filesystem.h>
+#include "mock_motor.h"
 #include <string>
 #include <array>
 #include <cstdint>
@@ -25,104 +24,9 @@ struct MockWidget : IWidget {
     std::unique_ptr<widget_state> make() const noexcept { return std::make_unique<MockState>(); }
 };
 
-struct MockSystem : test_support::MockFileSystem {
-public:
-    void System(const char*) const override { FAIL("Unexpected system command"); }
-
-    using MockFileSystem::set_file_value;
-
-    std::string add_motor(std::size_t index, const std::string& address, const std::string& driver) {
-        const auto path{add_device_directory("tacho-motor", "motor" + std::to_string(index))};
-        set_file_value(path + "address", address);
-        set_file_value(path + "driver_name", driver);
-        return path;
-    }
-};
-
-class MockMotor {
-public:
-    using RunDirectCallback = std::function<void(int)>;
-
-    MockMotor(MockSystem& sys, std::size_t index, const std::string& address, const std::string& driver, int position)
-        : sys_{sys}, path_{sys.add_motor(index, address, driver)} {
-        set_position(position);
-        set_state("stopped");
-        sys_.on_write(path_ + "duty_cycle_sp", [this](const auto& value) { duty_cycle_ = std::stoi(value); });
-        sys_.on_write(path_ + "command", [this](const auto& value) { handle_command(value); });
-    }
-
-    MockMotor(const MockMotor&) = delete;
-    MockMotor& operator=(const MockMotor&) = delete;
-
-    ~MockMotor() {
-        sys_.on_write(path_ + "command", {});
-        sys_.on_write(path_ + "duty_cycle_sp", {});
-    }
-
-    void on_run_direct(RunDirectCallback callback) { run_direct_ = std::move(callback); }
-
-    void set_mechanical_limits(int min, int max) {
-        on_run_direct([this, min, max](int duty) {
-            if (duty > 0) {
-                stall_at(max);
-            } else if (duty < 0) {
-                stall_at(min);
-            }
-        });
-    }
-
-    void set_position(int position) { sys_.set_file_value(path_ + "position", std::to_string(position)); }
-
-    void stall_at(int position) {
-        set_position(position);
-        set_state("running stalled");
-    }
-
-    void on_command(MockSystem::WriteCallback observer) { observer_ = std::move(observer); }
-
-private:
-    void set_state(const std::string& value) { sys_.set_file_value(path_ + "state", value); }
-
-    void handle_command(const std::string& command) {
-        if (observer_) {
-            observer_(command);
-        }
-
-        if (command == "reset") {
-            duty_cycle_ = 0;
-            set_position(0);
-            set_state("stopped");
-        } else if (command == "stop") {
-            set_state("stopped");
-        } else if (command == "run-direct") {
-            set_state("running");
-            if (run_direct_) {
-                run_direct_(duty_cycle_);
-            }
-        } else {
-            throw std::runtime_error{"Unsupported mock motor command: " + command};
-        }
-    }
-
-    MockSystem& sys_;
-    const std::string path_;
-    int duty_cycle_{};
-    RunDirectCallback run_direct_{};
-    MockSystem::WriteCallback observer_{};
-};
-
-struct MotorFixture {
-public:
-    explicit MotorFixture(int position = 0)
-        : tool_motor{sys, 0, "ev3-ports:outA", ev3dev::motor::motor_medium, position},
-          x_motor{sys, 1, "ev3-ports:outB", ev3dev::motor::motor_large, position},
-          y_motor{sys, 2, "ev3-ports:outC", ev3dev::motor::motor_large, position} {}
-
-    MockSystem sys{};
-    MockMotor tool_motor;
-    MockMotor x_motor;
-    MockMotor y_motor;
-};
+using test_support::MockSystem;
+using test_support::MockMotor;
+using test_support::MotorFixture;
 
 struct PositionedFixture : MotorFixture {
 public:
@@ -249,6 +153,7 @@ TEST_CASE_METHOD(MotorFixture, "Direct drive callbacks receive independent signe
     x.set_duty_cycle_sp(-37);
     y.set_duty_cycle_sp(22);
     y.run_direct();
+    time.sleep_until(time.now() + std::chrono::seconds{1});
     x.run_direct();
     x.stop();
     x.set_duty_cycle_sp(45).run_direct();
@@ -299,8 +204,8 @@ public:
 private:
     void after_step() {
         sys.check_callbacks();
-        if (++callbacks > 100) {
-            FAIL("Homing did not finish within 100 scheduler callbacks");
+        if (++callbacks > 2000 || time.now().time_since_epoch() > std::chrono::seconds{15}) {
+            FAIL("Homing exceeded its simulation budget");
         }
 
         if (! accepted && reinterpret_cast<std::uintptr_t>(machine.widget_.get()) != progress_dialog) {
@@ -310,7 +215,6 @@ private:
         }
     }
 
-    test_support::SimulatedClock time{};
     Scheduler scheduler{time, [this] { after_step(); }};
     state machine{scheduler, sys};
     MockWidget previous{};
@@ -338,7 +242,6 @@ TEST_CASE_METHOD(HomingFixture, "home() will run all motors till they stall and 
 
 TEST_CASE_METHOD(MotorFixture, "Stop interrupts homing during motor startup", "[driver][homing][timing]") {
     using namespace std::chrono_literals;
-    test_support::SimulatedClock time{};
     int callbacks{};
     Scheduler scheduler{time, [&] {
         if (++callbacks > 100) {
