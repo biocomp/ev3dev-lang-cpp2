@@ -9,7 +9,7 @@ using namespace ev3plotter;
 
 namespace {
 struct MockWidget : IWidget {
-    struct MockState : public widget_state {
+    struct MockState : public IWidgetState {
         bool changed() noexcept {
             REQUIRE(false);
             return false; /* Should not be called */
@@ -21,7 +21,7 @@ struct MockWidget : IWidget {
         void draw(display&) const noexcept { REQUIRE(false); /* Should not be called */ }
     };
 
-    std::unique_ptr<widget_state> make() const noexcept { return std::make_unique<MockState>(); }
+    std::unique_ptr<IWidgetState> make() const noexcept { return std::make_unique<MockState>(); }
 };
 
 using test_support::MockSystem;
@@ -63,7 +63,8 @@ TEST_CASE("calculate_speeds() for relative moves", "[driver][speed][relative]") 
             {42 * GCodeState::c_stepsToMm[0], 42 * GCodeState::c_stepsToMm[1], 141, 141},
             {42 * GCodeState::c_stepsToMm[0], -42 * GCodeState::c_stepsToMm[1], 141, 141},
             {-42 * GCodeState::c_stepsToMm[0], -42 * GCodeState::c_stepsToMm[1], 141, 141},
-            {42 * GCodeState::c_stepsToMm[0], -7 * GCodeState::c_stepsToMm[1], 33, 5}
+            {42 * GCodeState::c_stepsToMm[0], -7 * GCodeState::c_stepsToMm[1], 197, 33},
+            {7 * GCodeState::c_stepsToMm[0], 42 * GCodeState::c_stepsToMm[1], 33, 197}
         }))};
     CAPTURE(x, y);
     const auto speeds{pos::calc_speeds(machine, x, y)};
@@ -183,7 +184,7 @@ private:
         if (! accepted && reinterpret_cast<std::uintptr_t>(machine.widget_.get()) != progress_dialog) {
             REQUIRE(machine.widget_);
             accepted = true;
-            machine.widget_->handle_event(event::ok);
+            machine.widget_->handle_event(event::ok_button_just_pressed);
         }
     }
 
@@ -234,7 +235,7 @@ TEST_CASE_METHOD(MotorFixture, "Stop interrupts homing during motor startup", "[
         CHECK(scheduler.now() - start == 100ms);
         CHECK(machine.tool_motor.state().count("running") == 1);
         REQUIRE(machine.widget_);
-        machine.widget_->handle_event(event::ok);
+        machine.widget_->handle_event(event::ok_button_just_pressed);
         CHECK(machine.tool_motor.state().count("stopped") == 1);
     });
 

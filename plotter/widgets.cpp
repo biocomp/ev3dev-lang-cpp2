@@ -40,7 +40,7 @@ private:
     const StaticMenu& widget_;
 };
 
-std::unique_ptr<IWidget::widget_state> StaticMenu::make() const noexcept {
+std::unique_ptr<IWidget::IWidgetState> StaticMenu::make() const noexcept {
     return std::make_unique<static_menu_state>(*this);
 }
 
@@ -48,13 +48,12 @@ std::unique_ptr<IWidget::widget_state> StaticMenu::make() const noexcept {
 // Message::message_state
 // ######################################
 
-class Message::message_state : public widget_state {
+class Message::message_state : public IWidgetState {
     public:
         message_state(const Message& widget) noexcept : widget_{widget}, current_text_{widget_.text_} {}
 
         bool changed() noexcept override {
             if (current_text_ != widget_.text_) {
-                //printf("Message with text '%s' changed to '%s'", current_text_.c_str(), widget_.text_.c_str());
                 current_text_ = widget_.text_;
                 return true;
             }
@@ -64,7 +63,7 @@ class Message::message_state : public widget_state {
 
         bool handle_event(event event) noexcept override {
             switch (event) {
-                case event::ok:
+                case event::ok_button_just_pressed:
                     widget_.click_();
                     return true;
 
@@ -121,7 +120,7 @@ class Message::message_state : public widget_state {
 // Message
 // ##############################
 
-std::unique_ptr<Message::widget_state> Message::make() const noexcept {
+std::unique_ptr<Message::IWidgetState> Message::make() const noexcept {
     return std::make_unique<message_state>(*this);
 }
 
@@ -146,11 +145,11 @@ bool Message::changed() noexcept {
 
 bool base_menu_state::handle_event(event event) noexcept {
     switch (event) {
-        case event::down:
+        case event::down_button_just_pressed:
             return down_pressed();
-        case event::up:
+        case event::up_button_just_pressed:
             return up_pressed();
-        case event::ok:
+        case event::ok_button_just_pressed:
             return ok_pressed();
         default:
             return false;

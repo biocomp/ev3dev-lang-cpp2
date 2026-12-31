@@ -8,29 +8,32 @@ namespace ev3plotter {
     using menu_index = StrongInt<std::uint32_t, struct IndexTag>;
     using has_more = fluent::NamedType<bool, struct HasMoreTag, fluent::Comparable>;
 
+    /// @brief only button presses are handled as events
     enum class event {
-        up,
-        down,
-        left,
-        right,
-        ok
+        up_button_just_pressed,
+        down_button_just_pressed,
+        left_button_just_pressed,
+        right_button_just_pressed,
+        ok_button_just_pressed
     };
 
+    /// @brief factory for widgets
     class IWidget {
     public:
-        class widget_state{
+        /// @brief interface for objects that can draw on a screen
+        class IWidgetState{
         protected:
-            widget_state() = default;
+            IWidgetState() = default;
 
         public:
             virtual bool changed() noexcept = 0;
             virtual bool handle_event(event event) noexcept = 0;
             virtual void draw(display &d) const noexcept = 0;
-            virtual ~widget_state() = default;
+            virtual ~IWidgetState() = default;
         };
 
         virtual ~IWidget() = default;
-        virtual std::unique_ptr<widget_state> make() const noexcept = 0;
+        virtual std::unique_ptr<IWidgetState> make() const noexcept = 0;
     };
 
     constexpr int c_menuHeaderHeight = 25;
@@ -39,7 +42,7 @@ namespace ev3plotter {
     constexpr int c_menuCutoutPadding = 0;
     constexpr int c_menuSpaceForMore = 20;
 
-    class base_menu_state : public IWidget::widget_state {
+    class base_menu_state : public IWidget::IWidgetState {
     public:
         virtual std::string_view name() const noexcept = 0;
         virtual menu_index size() const noexcept = 0;
@@ -60,6 +63,7 @@ namespace ev3plotter {
         menu_index current_item_{0};
     };
 
+    /// @brief Shows a preconfigured menu
     class StaticMenu : public IWidget {
     public:
         struct menu_item {
@@ -72,7 +76,7 @@ namespace ev3plotter {
         StaticMenu(const StaticMenu &) = delete;
         StaticMenu& operator=(const StaticMenu&) = delete;
 
-        std::unique_ptr<widget_state> make() const noexcept override;
+        std::unique_ptr<IWidgetState> make() const noexcept override;
 
     private:
         class static_menu_state;
@@ -81,13 +85,14 @@ namespace ev3plotter {
         std::vector<menu_item> items_;
     };
 
+    /// @brief shows a message with a button that you can/must click
     class Message : public IWidget {
     public:
 
         Message(std::string header, std::string text, std::string button_caption, std::function<void()> click) :
             header_{std::move(header)}, text_{std::move(text)}, button_caption_{button_caption}, click_{std::move(click)} {}
 
-        std::unique_ptr<widget_state> make() const noexcept override;
+        std::unique_ptr<IWidgetState> make() const noexcept override;
 
         void update_text(std::string new_text);
 

@@ -2,6 +2,8 @@
 
 #include "scheduler.h"
 
+#include <algorithm>
+#include <cmath>
 #include <fmt/core.h>
 #include <fmt/ostream.h>
 #include <fmt/ranges.h>
@@ -17,20 +19,20 @@ using namespace ev3plotter;
 // ###############
 
 void state::handle_events() {
-    if (down_button.pressed()) {
-        changed_ = changed_ || widget_->handle_event(event::down);
+    if (down_button.was_just_pressed()) {
+        changed_ = changed_ || widget_->handle_event(event::down_button_just_pressed);
     }
 
-    if (up_button.pressed()) {
-        changed_ = changed_ || widget_->handle_event(event::up);
+    if (up_button.was_just_pressed()) {
+        changed_ = changed_ || widget_->handle_event(event::up_button_just_pressed);
     }
 
-    if (ok_button.pressed()) {
-        changed_ = changed_ || widget_->handle_event(event::ok);
+    if (ok_button.was_just_pressed()) {
+        changed_ = changed_ || widget_->handle_event(event::ok_button_just_pressed);
     }
 }
 
-void state::set_widget(std::unique_ptr<IWidget::widget_state> widget) {
+void state::set_widget(std::unique_ptr<IWidget::IWidgetState> widget) {
     widget_ = std::move(widget);
     changed_ = true;
 }
@@ -312,6 +314,70 @@ void commands::home(
     scheduler.schedule([this_ = std::make_shared<HomeState>(s, scheduler /*, d*/, prevWidget, std::move(done))] { this_->step(); });
 }
 
+namespace {
+class MoveAxis {
+public:
+    MoveAxis(ev3dev::motor& motor, std::optional<raw_pos> target, int speed)
+        : motor_{motor}, target_{target}, start_{target ? motor.position() : 0},
+          delta_{target ? static_cast<double>(target->get()) - start_ : 0.0},
+          nominal_{std::abs(static_cast<double>(speed))} {}
+
+    double distance() const { return std::abs(delta_); }
+    double duration() const { return distance() / std::max(1.0, nominal_); }
+
+    void start(double duration) {
+        if (!target_) {
+            return;
+        }
+
+        if (duration > 0) {
+            nominal_ = distance() / duration;
+        }
+
+        applied_ = distance() == 0 ? 0 : requested_speed(0);
+        motor_.set_stop_action("hold").set_speed_sp(applied_).set_position_sp(target_->get()).run_to_abs_pos();
+    }
+
+    bool poll() {
+        if (!target_) {
+            return true;
+        }
+
+        const auto position{motor_.position()};
+        progress_ = (static_cast<double>(position) - start_) * (delta_ < 0 ? -1 : 1);
+        return position == target_->get();
+    }
+
+    double progress() const { return progress_; }
+
+    void correct(double lead) {
+        const auto speed{requested_speed(lead)};
+        if (speed != applied_) {
+            // ev3dev latches speed_sp on command. Keep the original absolute target.
+            motor_.set_speed_sp(speed).run_to_abs_pos();
+            applied_ = speed;
+        }
+    }
+
+private:
+    int requested_speed(double lead) const {
+        // Ignore sub-count rounding. Remove half the measured lead per 10 ms poll,
+        // keeping a moving axis above zero so the position controller stays active.
+        constexpr double correction_gain{50.0};
+        const auto reduction{lead > 0.5 ? correction_gain * lead : 0.0};
+        return static_cast<int>(std::round(std::max(1.0, nominal_ - reduction)));
+    }
+
+    ev3dev::motor& motor_;
+    std::optional<raw_pos> target_;
+    int start_;
+    double delta_;
+    double nominal_;
+    double progress_{};
+    int applied_{};
+};
+} // namespace
+
 void commands::go(
     state& s,
     Scheduler& scheduler,
@@ -335,17 +401,14 @@ void commands::go(
             std::function<void()> done)
             : s_{s}
             , scheduler_{scheduler}
-            , x_{x}
-            , y_{y}
+            , x_{s.x_motor, x, speed_x}
+            , y_{s.y_motor, y, speed_y}
             , z_{z}
             , done_{std::move(done)} {
-            if (x) {
-                s.x_motor.set_stop_action("hold").set_speed_sp(speed_x).set_position_sp(x->get()).run_to_abs_pos();
-            }
-
-            if (y) {
-                s.y_motor.set_stop_action("hold").set_speed_sp(speed_y).set_position_sp(y->get()).run_to_abs_pos();
-            }
+            // Treat the requested axis speeds as limits and plan a common arrival time.
+            const auto duration{std::max(x_.duration(), y_.duration())};
+            x_.start(duration);
+            y_.start(duration);
 
             if (z) {
                 s.tool_motor.set_stop_action("hold").set_speed_sp(200).set_position_sp(z->get()).run_to_abs_pos();
@@ -353,19 +416,26 @@ void commands::go(
         }
 
         void step() {
-            if (s_.ok_button.pressed()) {
+            if (s_.ok_button.was_just_pressed()) {
                 return;
             }
 
-            bool all_reached{true};
-            if (x_) {
-                all_reached = all_reached && raw_pos{s_.x_motor.position()} == *x_;
+            const auto x_done{x_.poll()};
+            const auto y_done{y_.poll()};
+            if (!x_done && !y_done && x_.distance() > 0 && y_.distance() > 0) {
+                // Positive error means X leads. Normalize by the longer travel so
+                // encoder noise on a short axis cannot amplify the correction.
+                const auto error{(x_.progress() * y_.distance() - y_.progress() * x_.distance()) /
+                                 std::max(x_.distance(), y_.distance())};
+                x_.correct(error);
+                y_.correct(-error);
+            } else if (!x_done) {
+                x_.correct(0);
+            } else if (!y_done) {
+                y_.correct(0);
             }
 
-            if (y_) {
-                all_reached = all_reached && raw_pos{s_.y_motor.position()} == *y_;
-            }
-
+            bool all_reached{x_done && y_done};
             if (z_) {
                 all_reached = all_reached && raw_pos{s_.tool_motor.position()} == *z_;
             }
@@ -382,8 +452,9 @@ void commands::go(
       private:
         state& s_;
         Scheduler& scheduler_;
-        bool stop_{false};
-        std::optional<raw_pos> x_, y_, z_;
+        MoveAxis x_;
+        MoveAxis y_;
+        std::optional<raw_pos> z_;
         std::function<void()> done_;
     };
 
@@ -490,9 +561,10 @@ pos::Speeds pos::calc_speeds(const state& state, std::optional<double> x_val, st
     } else if (y_is_0) {
         return {static_cast<int>(defaultSpeed), 0};
     } else {
-        const double x_to_y{double{x_move} / double{y_move}};
-        const double x_speed{std::sqrt(defaultSpeed*defaultSpeed/(1+x_to_y*x_to_y))};
-        const double y_speed{x_speed/x_to_y};
-        return {static_cast<int>(std::round(std::abs(x_speed))), static_cast<int>(std::round(std::abs(y_speed)))};
+        const auto length{std::hypot(x_move, y_move)};
+        const auto component{[length](double distance) {
+            return std::max(1, static_cast<int>(std::round(defaultSpeed * std::abs(distance) / length)));
+        }};
+        return {component(x_move), component(y_move)};
     }
 }

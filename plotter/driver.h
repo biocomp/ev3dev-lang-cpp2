@@ -11,10 +11,13 @@
 #include <string>
 
 namespace ev3plotter {
+    /// @brief Helper class to detect a button press moment
     struct button {
         button(ev3dev::button& b) : b_{b} {}
 
-        bool pressed() noexcept {
+        /// @brief checkst the button state and returns true if it was not pressed before and is presssed now.
+        /// Following calls will return false, unless the button is released and pressed again.
+        bool was_just_pressed() noexcept {
             bool old_pressed = prev_pressed_;
             prev_pressed_ = b_.pressed();
             if (!old_pressed && prev_pressed_) {
@@ -29,6 +32,7 @@ namespace ev3plotter {
         bool prev_pressed_{false};
     };
 
+    /// @brief After homing, describes the limist of the axes
     struct homing_results{
         raw_pos tool_up_pos{0};
         raw_pos tool_down_pos{0};
@@ -49,7 +53,7 @@ namespace ev3plotter {
         state(const state&) = delete;
         state& operator=(const state&) = delete;
 
-        std::unique_ptr<IWidget::widget_state> widget_;
+        std::unique_ptr<IWidget::IWidgetState> widget_;
         bool changed_{false};
         std::optional<homing_results> homed_;
         Scheduler& scheduler_;
@@ -64,7 +68,7 @@ namespace ev3plotter {
         ev3dev::large_motor y_motor;
 
         void handle_events();
-        void set_widget(std::unique_ptr<IWidget::widget_state> widget);
+        void set_widget(std::unique_ptr<IWidget::IWidgetState> widget);
         bool draw(ev3plotter::display &d, bool force_redraw);
         bool changed();
     };
@@ -73,6 +77,7 @@ namespace ev3plotter {
 
     namespace commands {
         void home(state &s, Scheduler& scheduler, const IWidget &prevWidget, std::function<void(std::variant<homing_results, std::string>)> done);
+        // XY speeds limit each axis in counts per second. Diagonal moves share a planned finish time.
         void go(state &s, Scheduler& scheduler, std::optional<raw_pos> x, std::optional<raw_pos> y, std::optional<raw_pos> z, int speed_x, int speed_y, std::function<void()> done);
         inline void go(state& s, Scheduler& scheduler, std::optional<raw_pos> x, std::optional<raw_pos> y, std::optional<raw_pos> z, std::function<void()> done) {
             go(s, scheduler, x, y, z, 200, 200, done);

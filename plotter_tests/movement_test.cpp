@@ -58,19 +58,20 @@ TEST_CASE_METHOD(MovementFixture, "Plotter moves three axes on one clock and com
     CHECK(scheduler.now().time_since_epoch() == 1s);
 }
 
-TEST_CASE_METHOD(MovementFixture, "Plotter waits for the slower axis and leaves omitted axes alone", "[driver][movement]") {
+TEST_CASE_METHOD(MovementFixture, "Plotter matches the slower axis and leaves omitted axes alone", "[driver][movement]") {
     tool_motor.set_position(17);
     bool completed{};
     commands::go(machine, scheduler, raw_pos{20}, raw_pos{100}, {}, 100, 100, [&] { completed = true; });
     scheduler.schedule(500ms, [&] {
         CHECK_FALSE(completed);
-        CHECK(x.position() == 20);
+        CHECK(x.position() == 10);
         CHECK(y.position() == 50);
     });
 
     scheduler.run();
     CHECK(completed);
     CHECK(y.position() == 100);
+    CHECK(x.position() == 20);
     CHECK(machine.tool_motor.position() == 17);
     CHECK(scheduler.now().time_since_epoch() == 1s);
 }
@@ -102,7 +103,16 @@ TEST_CASE_METHOD(MovementFixture, "Calculated diagonal speeds drive both axes in
 TEST_CASE_METHOD(MovementFixture, "Diagonal movement follows a line from an offset start", "[movement]") {
     x_motor.set_position(10);
     y_motor.set_position(20);
-    check_position = [](int px, int py) { CHECK(px - 10 == 2 * (py - 20)); };
+    SECTION("Matched motors") {
+        check_position = [](int px, int py) { CHECK(px - 10 == 2 * (py - 20)); };
+    }
+
+    SECTION("Slower X motor") {
+        x_motor.set_speed_factor(0.8);
+        check_position = [](int px, int py) {
+            CHECK(std::abs((px - 10) - 2 * (py - 20)) <= 2);
+        };
+    }
 
     commands::go(machine, scheduler, raw_pos{210}, raw_pos{120}, {}, 200, 100, nullptr);
     scheduler.run();
@@ -123,27 +133,44 @@ TEST_CASE_METHOD(MovementFixture, "Tool movement leaves both carriage axes stati
     CHECK(machine.tool_motor.position() == 40);
 }
 
-TEST_CASE_METHOD(MovementFixture, "Early X arrival bends a diagonal despite an exact endpoint", "[movement]") {
-    int max_gap{};
-    check_position = [&](int px, int py) {
-        const auto gap{px - py};
-        CHECK(gap >= 0);
-        CHECK(gap <= 50);
-        max_gap = std::max(max_gap, gap);
-    };
+TEST_CASE_METHOD(MovementFixture, "Diagonal planning prevents early X arrival", "[movement]") {
+    int x_commands{};
+    int y_commands{};
+    x_motor.on_command([&](const auto&) { ++x_commands; });
+    y_motor.on_command([&](const auto&) { ++y_commands; });
 
-    commands::go(machine, scheduler, raw_pos{100}, raw_pos{100}, {}, 200, 100, nullptr);
+    SECTION("Independent commands would put X 50 counts ahead") {
+        x.set_position_sp(100).set_speed_sp(200).run_to_abs_pos();
+        y.set_position_sp(100).set_speed_sp(100).run_to_abs_pos();
+        scheduler.schedule(500ms, [&] { CHECK(x.position() - y.position() == 50); });
+        scheduler.schedule(1s, [&] { CHECK(y.position() == 100); });
+    }
+
+    SECTION("The plotter respects both speed limits and keeps the axes together") {
+        check_position = [](int px, int py) { CHECK(px == py); };
+        commands::go(machine, scheduler, raw_pos{100}, raw_pos{100}, {}, 200, 100, nullptr);
+        scheduler.schedule(500ms, [&] {
+            CHECK(x.position() == 50);
+            CHECK(y.position() == 50);
+        });
+    }
+
     scheduler.run();
-
-    // At 500 ms X reaches 100 while Y is only halfway there.
-    CHECK(max_gap == 50);
+    CHECK(x_commands == 1);
+    CHECK(y_commands == 1);
     CHECK(x.position() == 100);
     CHECK(y.position() == 100);
+    CHECK(scheduler.now().time_since_epoch() == 1s);
 }
 
 TEST_CASE_METHOD(MovementFixture, "Diagonal movement compensates for a slower Y motor", "[movement][disturbance]") {
     const auto sign{GENERATE(-1, 1)};
     CAPTURE(sign);
+    machine.gcode_state_.relative_moves = true;
+    machine.gcode_state_.use_mm = true;
+    const auto diagonal{pos::calc_speeds(machine, 100 * GCodeState::c_stepsToMm[0], 100 * GCodeState::c_stepsToMm[1])};
+    const auto speed{GENERATE_COPY(100, diagonal.x)};
+    CAPTURE(speed);
     int peak_gap{};
     check_position = [&](int px, int py) {
         peak_gap = std::max(peak_gap, std::abs(px - py));
@@ -160,7 +187,7 @@ TEST_CASE_METHOD(MovementFixture, "Diagonal movement compensates for a slower Y 
 
     const raw_pos target{100 * sign};
     bool completed{};
-    commands::go(machine, scheduler, target, target, {}, 100, 100, [&] { completed = true; });
+    commands::go(machine, scheduler, target, target, {}, speed, speed, [&] { completed = true; });
 
     scheduler.run();
     CHECK(completed);
