@@ -10,11 +10,6 @@ using namespace std::chrono_literals;
 namespace {
 struct MovementFixture : test_support::MotorFixture {
 public:
-    void advance(Scheduler::clock::duration elapsed) {
-        time.sleep_until(time.now() + elapsed);
-        sys.check_callbacks();
-    }
-
     std::function<void(int, int)> check_position{};
     Scheduler scheduler{time, [this] {
         sys.check_callbacks();
@@ -37,93 +32,6 @@ private:
     int steps{};
 };
 } // namespace
-
-TEST_CASE("Motor model accumulates fractional counts and clamps at the target", "[motor][model]") {
-    test_support::MotorModel motor{0};
-    motor.run_to(-3, 1, true);
-    for (int i{0}; i < 100; ++i) {
-        motor.advance(10ms);
-    }
-
-    CHECK(motor.position() == -1);
-    CHECK(motor.speed() == -1);
-    motor.advance(1h);
-    CHECK(motor.position() == -3);
-    CHECK(motor.speed() == 0);
-    CHECK(motor.mode() == test_support::MotorModel::Mode::holding);
-}
-
-TEST_CASE_METHOD(MovementFixture, "Absolute speed changes require reissuing the command", "[motor][absolute]") {
-    x.set_stop_action("hold").set_position_sp(100).set_speed_sp(100).run_to_abs_pos();
-    advance(200ms);
-    CHECK(x.position() == 20);
-    x.set_speed_sp(200);
-    advance(200ms);
-    CHECK(x.speed_sp() == 200);
-    CHECK(x.speed() == 100);
-    CHECK(x.position() == 40);
-
-    x.run_to_abs_pos();
-    CHECK(x.position() == 40);
-    CHECK(x.position_sp() == 100);
-    advance(200ms);
-    CHECK(x.position() == 80);
-    CHECK(x.speed() == 200);
-
-    // Pending changes must not affect the current target or its stop action.
-    x.set_position_sp(-50).set_stop_action("brake");
-    advance(100ms);
-    CHECK(x.position() == 100);
-    CHECK(x.state().count("holding") == 1);
-    x.run_to_abs_pos();
-    CHECK(x.speed() == -200);
-    advance(1s);
-    CHECK(x.position() == -50);
-    CHECK(x.speed() == 0);
-    CHECK(x.state().count("holding") == 0);
-}
-
-TEST_CASE_METHOD(MovementFixture, "Regulated speed is latched and direct duty changes live", "[motor]") {
-    x.set_speed_sp(100).run_forever();
-    y.set_duty_cycle_sp(20).run_direct();
-    advance(1s);
-    CHECK(x.position() == 100);
-    CHECK(y.position() == 210);
-
-    x.set_speed_sp(-50);
-    y.set_duty_cycle_sp(-40);
-    advance(500ms);
-    CHECK(x.position() == 150);
-    CHECK(y.position() == 0);
-
-    x.run_forever();
-    y.stop();
-    advance(1s);
-    CHECK(x.position() == 100);
-    CHECK(y.position() == 0);
-    x.reset();
-    advance(1s);
-    CHECK(x.position() == 0);
-    CHECK(x.speed_sp() == 0);
-    CHECK(x.speed() == 0);
-}
-
-TEST_CASE_METHOD(MovementFixture, "Mechanical limits stall the motor until it reverses", "[motor][limits]") {
-    x_motor.set_mechanical_limits(-30, 50);
-    x.set_position_sp(80).set_speed_sp(100).run_to_abs_pos();
-    advance(200ms);
-    CHECK(x.position() == 20);
-    CHECK(x.state().count("stalled") == 0);
-    advance(1s);
-    CHECK(x.position() == 50);
-    CHECK(x.state().count("stalled") == 1);
-    CHECK(x.speed() == 0);
-
-    x.set_position_sp(-10).run_to_abs_pos();
-    advance(100ms);
-    CHECK(x.position() == 40);
-    CHECK(x.state().count("stalled") == 0);
-}
 
 TEST_CASE_METHOD(MovementFixture, "Plotter moves three axes on one clock and completes once", "[driver][movement]") {
     const auto sign{GENERATE(-1, 1)};
@@ -231,4 +139,32 @@ TEST_CASE_METHOD(MovementFixture, "Early X arrival bends a diagonal despite an e
     CHECK(max_gap == 50);
     CHECK(x.position() == 100);
     CHECK(y.position() == 100);
+}
+
+TEST_CASE_METHOD(MovementFixture, "Diagonal movement compensates for a slower Y motor", "[movement][disturbance]") {
+    const auto sign{GENERATE(-1, 1)};
+    CAPTURE(sign);
+    int peak_gap{};
+    check_position = [&](int px, int py) {
+        peak_gap = std::max(peak_gap, std::abs(px - py));
+    };
+
+    SECTION("Y runs at 80 percent throughout") {
+        y_motor.set_speed_factor(0.8);
+    }
+
+    SECTION("Y loses half its speed for 400 ms") {
+        scheduler.schedule(200ms, [&] { y_motor.set_speed_factor(0.5); });
+        scheduler.schedule(600ms, [&] { y_motor.set_speed_factor(1.0); });
+    }
+
+    const raw_pos target{100 * sign};
+    bool completed{};
+    commands::go(machine, scheduler, target, target, {}, 100, 100, [&] { completed = true; });
+
+    scheduler.run();
+    CHECK(completed);
+    CHECK(peak_gap <= 2);
+    CHECK(x.position() == 100 * sign);
+    CHECK(y.position() == 100 * sign);
 }

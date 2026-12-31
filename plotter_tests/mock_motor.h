@@ -26,9 +26,9 @@ public:
     using RunDirectCallback = std::function<void(int)>;
 
     MockMotor(MockSystem& sys, std::size_t index, const std::string& address, const std::string& driver, int position)
-        : sys_{sys}, path_{sys.add_motor(index, address, driver)}, model_{position},
-          max_speed_{driver == ev3dev::motor::motor_medium ? 1560 : 1050} {
-        sys_.set_file_value(path_ + "max_speed", std::to_string(max_speed_));
+        : sys_{sys}, path_{sys.add_motor(index, address, driver)},
+          model_{position, driver == ev3dev::motor::motor_medium ? 1560 : 1050} {
+        sys_.set_file_value(path_ + "max_speed", std::to_string(model_.max_speed()));
         publish_settings();
         publish_motion();
         for (const auto& name : attributes_) {
@@ -48,6 +48,11 @@ public:
     void on_run_direct(RunDirectCallback callback) { run_direct_ = std::move(callback); }
     void on_command(MockSystem::WriteCallback observer) { observer_ = std::move(observer); }
     void set_mechanical_limits(int min, int max) { model_.set_limits(min, max); }
+
+    void set_speed_factor(double factor) {
+        model_.set_speed_factor(factor);
+        publish_motion();
+    }
 
     void set_position(int position) {
         model_.set_position(position);
@@ -87,7 +92,7 @@ private:
     }
 
     void apply_duty() {
-        model_.run_direct(pending_.duty, max_speed_);
+        model_.run_direct(pending_.duty);
         if (run_direct_) {
             run_direct_(pending_.duty);
         }
@@ -107,7 +112,7 @@ private:
         } else if (name == "position_sp") {
             pending_.target = std::stoi(value);
         } else if (name == "speed_sp") {
-            pending_.speed = checked_value(value, max_speed_);
+            pending_.speed = checked_value(value, model_.max_speed());
         } else if (name == "duty_cycle_sp") {
             pending_.duty = checked_value(value, 100);
 
@@ -158,7 +163,6 @@ private:
     MockSystem& sys_;
     const std::string path_;
     MotorModel model_;
-    const int max_speed_;
     Settings pending_{};
     RunDirectCallback run_direct_{};
     MockSystem::WriteCallback observer_{};

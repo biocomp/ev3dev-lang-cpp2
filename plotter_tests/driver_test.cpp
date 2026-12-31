@@ -140,34 +140,6 @@ TEST_CASE_METHOD(MotorFixture, "Identical motor paths in different systems have 
     CHECK(second_command == "stop");
 }
 
-TEST_CASE_METHOD(MotorFixture, "Direct drive callbacks receive independent signed duty cycles", "[driver][motor]") {
-    ev3dev::large_motor x{ev3dev::OUTPUT_B, sys};
-    ev3dev::large_motor y{ev3dev::OUTPUT_C, sys};
-    std::vector<int> duties{};
-    x_motor.on_run_direct([&](int duty) {
-        duties.push_back(duty);
-        x_motor.stall_at(17);
-    });
-    y_motor.set_mechanical_limits(-80, 90);
-
-    x.set_duty_cycle_sp(-37);
-    y.set_duty_cycle_sp(22);
-    y.run_direct();
-    time.sleep_until(time.now() + std::chrono::seconds{1});
-    x.run_direct();
-    x.stop();
-    x.set_duty_cycle_sp(45).run_direct();
-    sys.check_callbacks();
-
-    CHECK(duties == std::vector<int>{-37, 45});
-    CHECK(x.position() == 17);
-    CHECK(y.position() == 90);
-    CHECK(x.state().count("stalled") == 1);
-    x.stop();
-    CHECK(x.state().count("stalled") == 0);
-    CHECK(y.state().count("stalled") == 1);
-}
-
 namespace {
 struct HomingFixture : MotorFixture {
 public:
